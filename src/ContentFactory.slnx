@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="ContentFactory.Core/ContentFactory.Core.csproj" Id="99c487b9-3169-47fa-9b3c-00d9ad2b0ec1" />
+  <Project Path="ContentFactory.Infrastructure/ContentFactory.Infrastructure.csproj" Id="8b55a110-ff7f-4583-a6d6-68d644c119a7" />
+  <Project Path="ContentFactory.Tests/ContentFactory.Tests.csproj" Id="6f088de6-4f20-4fc3-bce6-f08b5b7048a8" />
+  <Project Path="ContentFactory.Web/ContentFactory.Web.csproj" />
+</Solution>
