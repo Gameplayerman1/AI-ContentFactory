@@ -1,0 +1,52 @@
+﻿@model VisualProfileFormViewModel
+@{
+    var isNew = Model.Id == 0;
+    ViewData["Title"] = isNew ? "Nuovo profilo visivo" : "Modifica profilo visivo";
+}
+
+<h1 class="h3 mb-3">@ViewData["Title"]</h1>
+
+<form method="post" asp-antiforgery="true" style="max-width: 40rem">
+    <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+    <div class="mb-3">
+        <label asp-for="Name" class="form-label">Nome</label>
+        <input asp-for="Name" class="form-control" />
+        <span asp-validation-for="Name" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Style" class="form-label">Stile</label>
+        <input asp-for="Style" class="form-control" />
+        <div class="form-text">Meglio in inglese: finisce nel prompt di SDXL (es. children's book illustration).</div>
+        <span asp-validation-for="Style" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Technique" class="form-label">Tecnica (facoltativa)</label>
+        <input asp-for="Technique" class="form-control" />
+        <span asp-validation-for="Technique" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Palette" class="form-label">Palette (facoltativa)</label>
+        <input asp-for="Palette" class="form-control" />
+        <span asp-validation-for="Palette" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Lighting" class="form-label">Illuminazione (facoltativa)</label>
+        <input asp-for="Lighting" class="form-control" />
+        <span asp-validation-for="Lighting" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="NegativePrompt" class="form-label">Negative prompt (facoltativo)</label>
+        <textarea asp-for="NegativePrompt" class="form-control" rows="3"></textarea>
+        <div class="form-text">Se vuoto verrà usato quello predefinito dell'applicazione.</div>
+        <span asp-validation-for="NegativePrompt" class="text-danger"></span>
+    </div>
+
+    <button type="submit" class="btn btn-primary">Salva</button>
+    <a asp-action="Index" class="btn btn-link">Annulla</a>
+</form>

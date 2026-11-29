@@ -1,0 +1,112 @@
+﻿@model ScriptScenesViewModel
+@{
+    ViewData["Title"] = "Scene";
+}
+
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a asp-action="Index" asp-route-ideaId="@Model.IdeaId">Script</a></li>
+        <li class="breadcrumb-item"><a asp-action="Details" asp-route-id="@Model.Id">@Model.Title</a></li>
+        <li class="breadcrumb-item active" aria-current="page">Scene</li>
+    </ol>
+</nav>
+
+<h1 class="h3 mb-3">Scene di “@Model.Title”</h1>
+<p class="text-muted">Il salvataggio sostituisce l'intero elenco di scene, numerate nell'ordine mostrato (da 1 a 30).</p>
+
+<form method="post" asp-antiforgery="true">
+    <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
+
+    <div id="scenes">
+        @for (var i = 0; i < Model.Scenes.Count; i++)
+        {
+            <div class="card mb-3 scene-row">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between mb-2">
+                        <strong class="scene-title">Scena @(i + 1)</strong>
+                        <button type="button" class="btn btn-sm btn-outline-danger remove-scene">Rimuovi</button>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label">Narrazione</label>
+                        <textarea asp-for="Scenes[i].Narration" data-field="Narration" class="form-control" rows="3"></textarea>
+                        <span asp-validation-for="Scenes[i].Narration" class="text-danger"></span>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label">Descrizione visiva</label>
+                        <textarea asp-for="Scenes[i].VisualDescription" data-field="VisualDescription" class="form-control" rows="3"></textarea>
+                        <span asp-validation-for="Scenes[i].VisualDescription" class="text-danger"></span>
+                    </div>
+                    <div style="max-width: 12rem">
+                        <label class="form-label">Durata (secondi)</label>
+                        <input asp-for="Scenes[i].EstimatedDurationSeconds" data-field="EstimatedDurationSeconds" class="form-control" min="1" max="120" />
+                        <span asp-validation-for="Scenes[i].EstimatedDurationSeconds" class="text-danger"></span>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+
+    <button type="button" id="add-scene" class="btn btn-outline-primary mb-3">Aggiungi scena</button>
+
+    <div>
+        <button type="submit" class="btn btn-primary">Salva scene</button>
+        <a asp-action="Details" asp-route-id="@Model.Id" class="btn btn-link">Annulla</a>
+    </div>
+</form>
+
+<template id="scene-template">
+    <div class="card mb-3 scene-row">
+        <div class="card-body">
+            <div class="d-flex justify-content-between mb-2">
+                <strong class="scene-title">Scena</strong>
+                <button type="button" class="btn btn-sm btn-outline-danger remove-scene">Rimuovi</button>
+            </div>
+            <div class="mb-2">
+                <label class="form-label">Narrazione</label>
+                <textarea data-field="Narration" class="form-control" rows="3"></textarea>
+            </div>
+            <div class="mb-2">
+                <label class="form-label">Descrizione visiva</label>
+                <textarea data-field="VisualDescription" class="form-control" rows="3"></textarea>
+            </div>
+            <div style="max-width: 12rem">
+                <label class="form-label">Durata (secondi)</label>
+                <input type="number" data-field="EstimatedDurationSeconds" class="form-control" min="1" max="120" value="5" />
+            </div>
+        </div>
+    </div>
+</template>
+
+@section Scripts {
+    <script>
+        (function() {
+            var container = document.getElementById('scenes');
+            var template = document.getElementById('scene-template');
+
+            // Gli indici devono restare contigui (0..N-1), altrimenti il binder si ferma al primo buco.
+            function renumber() {
+                container.querySelectorAll('.scene-row').forEach(function(row, i) {
+                    row.querySelector('.scene-title').textContent = 'Scena ' + (i + 1);
+                    row.querySelectorAll('[data-field]').forEach(function(el) {
+                        el.name = 'Scenes[' + i + '].' + el.dataset.field;
+                    });
+                });
+            }
+
+            document.getElementById('add-scene').addEventListener('click', function() {
+                container.appendChild(template.content.cloneNode(true));
+                renumber();
+            });
+
+            container.addEventListener('click', function(e) {
+                var button = e.target.closest('.remove-scene');
+                if (button) {
+                    button.closest('.scene-row').remove();
+                    renumber();
+                }
+            });
+
+            renumber();
+        })();
+    </script>
+}

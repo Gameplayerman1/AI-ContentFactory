@@ -1,0 +1,48 @@
+﻿@model IReadOnlyList<VisualProfile>
+@{
+    ViewData["Title"] = "Profili visivi";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 m-0">Profili visivi</h1>
+    <a asp-action="Create" class="btn btn-primary">Nuovo profilo</a>
+</div>
+
+@if (Model.Count == 0)
+{
+    <p class="text-muted">Nessun profilo visivo. Creane uno per iniziare.</p>
+}
+else
+{
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th>Nome</th>
+                <th>Stile</th>
+                <th>Stato</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var p in Model)
+            {
+                <tr class="@(p.IsActive ? "" : "text-muted")">
+                    <td>@p.Name</td>
+                    <td>@p.Style</td>
+                    <td>
+                        <span class="badge @(p.IsActive ? "text-bg-success" : "text-bg-secondary")">
+                            @(p.IsActive ? "Attivo" : "Disattivato")
+                        </span>
+                    </td>
+                    <td class="text-end text-nowrap">
+                        <a asp-action="Edit" asp-route-id="@p.Id" class="btn btn-sm btn-outline-secondary">Modifica</a>
+                        <form asp-action="SetActive" asp-route-id="@p.Id" method="post" class="d-inline">
+                            <input type="hidden" name="isActive" value="@(!p.IsActive)" />
+                            <button type="submit" class="btn btn-sm btn-outline-secondary">@(p.IsActive ? "Disattiva" : "Attiva")</button>
+                        </form>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}

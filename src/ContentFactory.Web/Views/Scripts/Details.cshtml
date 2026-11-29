@@ -1,0 +1,80 @@
+﻿@model ScriptDetailsViewModel
+@{
+    var script = Model.Script;
+    ViewData["Title"] = script.Title;
+}
+
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a asp-controller="Channels" asp-action="Index">Canali</a></li>
+        <li class="breadcrumb-item"><a asp-controller="Ideas" asp-action="Index" asp-route-channelId="@Model.Idea.ChannelId">Idee</a></li>
+        <li class="breadcrumb-item"><a asp-action="Index" asp-route-ideaId="@Model.Idea.Id">@Model.Idea.Title</a></li>
+        <li class="breadcrumb-item active" aria-current="page">@script.Title</li>
+    </ol>
+</nav>
+
+<div class="d-flex justify-content-between align-items-start mb-3">
+    <div>
+        <h1 class="h3 mb-1">@script.Title</h1>
+        <span class="badge @StatusLabels.Badge(script.Status)">@StatusLabels.Name(script.Status)</span>
+    </div>
+    <div class="text-end">
+        @if (script.Status != ScriptStatus.Approved)
+        {
+            <a asp-action="Edit" asp-route-id="@script.Id" class="btn btn-sm btn-outline-secondary">Modifica</a>
+            <a asp-action="Scenes" asp-route-id="@script.Id" class="btn btn-sm btn-outline-primary">Modifica scene</a>
+        }
+        @foreach (var target in Enum.GetValues<ScriptStatus>())
+        {
+            if (target == script.Status)
+            {
+                continue;
+            }
+
+            <form asp-action="SetStatus" asp-route-id="@script.Id" method="post" class="d-inline">
+                <input type="hidden" name="status" value="@target" />
+                <button type="submit" class="btn btn-sm btn-outline-secondary">@StatusLabels.Action(target)</button>
+            </form>
+        }
+        @if (script.Status == ScriptStatus.Approved && script.Scenes.Count > 0)
+        {
+            <form asp-controller="VideoGeneration" asp-action="Generate" asp-route-scriptId="@script.Id" method="post" class="d-inline">
+                <button type="submit" class="btn btn-sm btn-success">Genera video</button>
+            </form>
+        }
+        @if (script.Status == ScriptStatus.Approved && script.Scenes.Count > 0)
+        {
+            <form asp-controller="ImageGeneration" asp-action="Generate" asp-route-scriptId="@script.Id" method="post" class="d-inline">
+                <button type="submit" class="btn btn-sm btn-success">Genera immagini</button>
+            </form>
+        }
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(script.Hook))
+{
+    <p class="lead">@script.Hook</p>
+}
+
+<h2 class="h5 mt-4">Scene (@script.Scenes.Count, durata stimata @script.Scenes.Sum(s => s.EstimatedDurationSeconds) s)</h2>
+
+@if (script.Scenes.Count == 0)
+{
+    <p class="text-muted">Nessuna scena. Aggiungile con “Modifica scene”: uno script senza scene non può essere approvato.</p>
+}
+else
+{
+    foreach (var scene in script.Scenes)
+    {
+        <div class="card mb-2">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <strong>Scena @scene.Order</strong>
+                    <span class="text-muted">@scene.EstimatedDurationSeconds s</span>
+                </div>
+                <p class="mb-1 mt-2"><span class="text-muted">Narrazione:</span> @scene.Narration</p>
+                <p class="mb-0"><span class="text-muted">Visuale:</span> @scene.VisualDescription</p>
+            </div>
+        </div>
+    }
+}

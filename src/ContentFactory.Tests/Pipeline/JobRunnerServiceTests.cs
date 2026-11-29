@@ -1,0 +1,209 @@
+﻿using ContentFactory.Core.Ai;
+using ContentFactory.Core.Channels;
+using ContentFactory.Core.Ideas;
+using ContentFactory.Core.Pipeline;
+using ContentFactory.Core.Scripting;
+using ContentFactory.Infrastructure.Jobs;
+using ContentFactory.Infrastructure.Persistence;
+using ContentFactory.Infrastructure.Persistence.Stores;
+using ContentFactory.Tests.Fakes;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace ContentFactory.Tests.Pipeline;
+
+public sealed class JobRunnerServiceTests : IDisposable
+{
+    private const string ValidJson = """
+        {
+          "title": "Titolo generato",
+          "hook": "Hook generato",
+          "scenes": [
+            { "narration": "Narrazione 1", "visualDescription": "Visuale 1", "estimatedDurationSeconds": 5 },
+            { "narration": "Narrazione 2", "visualDescription": "Visuale 2", "estimatedDurationSeconds": 8 }
+          ]
+        }
+        """;
+
+    private readonly SqliteConnection _connection;
+    private readonly ServiceProvider _provider;
+    private readonly FakeTextGenerator _generator = new();
+    private readonly JobRunnerService _runner;
+
+    public JobRunnerServiceTests()
+    {
+        _connection = new SqliteConnection("Data Source=:memory:");
+        _connection.Open();
+
+        var services = new ServiceCollection();
+        services.AddSingleton(TimeProvider.System);
+        services.AddDbContext<ContentDbContext>(o => o.UseSqlite(_connection));
+        services.AddScoped<IChannelStore, ChannelStore>();
+        services.AddScoped<IIdeaStore, IdeaStore>();
+        services.AddScoped<IScriptStore, ScriptStore>();
+        services.AddScoped<IJobStore, JobStore>();
+        services.AddScoped<ChannelService>();
+        services.AddScoped<IdeaService>();
+        services.AddScoped<ScriptService>();
+        services.AddScoped<JobService>();
+        services.AddScoped<ScriptGenerationService>();
+        services.AddSingleton<ITextGenerator>(_generator);
+
+        _provider = services.BuildServiceProvider();
+
+        using (var scope = _provider.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<ContentDbContext>().Database.EnsureCreated();
+        }
+
+        _runner = new JobRunnerService(
+            _provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<JobRunnerService>.Instance);
+    }
+
+    public void Dispose()
+    {
+        _provider.Dispose();
+        _connection.Dispose();
+    }
+
+    [Fact]
+    public async Task ProcessNext_EmptyQueue_ReturnsFalse()
+    {
+        Assert.False(await _runner.ProcessNextAsync());
+        Assert.Equal(0, _generator.Calls);
+    }
+
+    [Fact]
+    public async Task ProcessNext_Success_SavesScriptLinkedToJobAndMarksSucceeded()
+    {
+        var job = await SeedJobAsync();
+        _generator.Response = ValidJson;
+
+        Assert.True(await _runner.ProcessNextAsync());
+
+        var saved = await GetJobAsync(job.Id);
+        Assert.Equal(JobStatus.Succeeded, saved.Status);
+        Assert.NotNull(saved.ResultId);
+        Assert.Equal(1, saved.Attempts);
+
+        using var scope = _provider.CreateScope();
+        var script = await scope.ServiceProvider.GetRequiredService<ScriptService>().GetAsync(saved.ResultId.Value);
+
+        Assert.NotNull(script);
+        Assert.Equal("Titolo generato", script.Title);
+        Assert.Equal(job.Id, script.SourceJobId);
+        Assert.Equal(job.TargetId, script.IdeaId);
+        Assert.Equal(ScriptStatus.Draft, script.Status);
+        Assert.Equal(2, script.Scenes.Count);
+    }
+
+    [Fact]
+    public async Task ProcessNext_GeneratorFails_MarksFailedWithMessageAndSavesNothing()
+    {
+        var job = await SeedJobAsync();
+        _generator.Failure = new TextGenerationException("Ollama non raggiungibile");
+
+        Assert.True(await _runner.ProcessNextAsync());
+
+        var saved = await GetJobAsync(job.Id);
+        Assert.Equal(JobStatus.Failed, saved.Status);
+        Assert.Contains("Ollama non raggiungibile", saved.Error);
+        Assert.Null(saved.ResultId);
+        Assert.Empty(await ListScriptsAsync(job.TargetId));
+    }
+
+    [Fact]
+    public async Task ProcessNext_InvalidGeneratedScript_MarksFailedAndSavesNothing()
+    {
+        var job = await SeedJobAsync();
+        _generator.Response = """{ "title": "T", "hook": "H", "scenes": [] }""";
+
+        Assert.True(await _runner.ProcessNextAsync());
+
+        var saved = await GetJobAsync(job.Id);
+        Assert.Equal(JobStatus.Failed, saved.Status);
+        Assert.Contains("Scenes", saved.Error);
+        Assert.Empty(await ListScriptsAsync(job.TargetId));
+    }
+
+    [Fact]
+    public async Task ProcessNext_ScriptAlreadySavedForJob_DoesNotRegenerate()
+    {
+        // Simula l'interruzione dopo il salvataggio dello script e prima di Succeeded.
+        var job = await SeedJobAsync();
+        int existingScriptId;
+        using (var scope = _provider.CreateScope())
+        {
+            var scripts = scope.ServiceProvider.GetRequiredService<ScriptService>();
+            var existing = await scripts.CreateAsync(
+                job.TargetId, "Già salvato", null,
+                new[] { new SceneInput("N", "V", 5) },
+                sourceJobId: job.Id);
+            existingScriptId = existing.Id;
+        }
+
+        Assert.True(await _runner.ProcessNextAsync());
+
+        Assert.Equal(0, _generator.Calls);
+        var saved = await GetJobAsync(job.Id);
+        Assert.Equal(JobStatus.Succeeded, saved.Status);
+        Assert.Equal(existingScriptId, saved.ResultId);
+        Assert.Single(await ListScriptsAsync(job.TargetId));
+    }
+
+    [Fact]
+    public async Task Recover_ResetsRunningJobAndItIsThenProcessedOnce()
+    {
+        var job = await SeedJobAsync();
+        using (var scope = _provider.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<JobService>().TakeNextAsync();
+        }
+
+        Assert.Equal(JobStatus.Running, (await GetJobAsync(job.Id)).Status);
+
+        Assert.Equal(1, await _runner.RecoverAsync());
+        Assert.Equal(JobStatus.Pending, (await GetJobAsync(job.Id)).Status);
+
+        _generator.Response = ValidJson;
+        Assert.True(await _runner.ProcessNextAsync());
+
+        var saved = await GetJobAsync(job.Id);
+        Assert.Equal(JobStatus.Succeeded, saved.Status);
+        Assert.Equal(2, saved.Attempts);
+        Assert.Single(await ListScriptsAsync(job.TargetId));
+    }
+
+    // ---- Helper ----
+
+    private async Task<PipelineJob> SeedJobAsync()
+    {
+        using var scope = _provider.CreateScope();
+        var sp = scope.ServiceProvider;
+
+        var channel = await sp.GetRequiredService<ChannelService>()
+            .CreateAsync("Canale", ChannelPlatform.YouTube, "Tech", null, "it");
+
+        var ideas = sp.GetRequiredService<IdeaService>();
+        var idea = await ideas.CreateAsync(channel.Id, "Idea", "Descrizione");
+        await ideas.SetStatusAsync(idea.Id, IdeaStatus.Approved);
+
+        return await sp.GetRequiredService<JobService>().EnqueueGenerateScriptAsync(idea.Id);
+    }
+
+    private async Task<PipelineJob> GetJobAsync(int id)
+    {
+        using var scope = _provider.CreateScope();
+        var job = await scope.ServiceProvider.GetRequiredService<JobService>().GetAsync(id);
+        return job ?? throw new InvalidOperationException($"Job {id} non trovato.");
+    }
+
+    private async Task<IReadOnlyList<Script>> ListScriptsAsync(int ideaId)
+    {
+        using var scope = _provider.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ScriptService>().ListByIdeaAsync(ideaId);
+    }
+}

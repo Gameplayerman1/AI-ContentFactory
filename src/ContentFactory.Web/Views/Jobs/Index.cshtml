@@ -1,0 +1,60 @@
+﻿@model IReadOnlyList<ContentFactory.Core.Pipeline.PipelineJob>
+@{
+    ViewData["Title"] = "Job";
+    var hasActive = Model.Any(j => !j.IsFinished);
+}
+@section Head {
+    @if (hasActive)
+    {
+        <meta http-equiv="refresh" content="3" />
+    }
+}
+
+<h1 class="h3 mb-3">Job</h1>
+
+@if (Model.Count == 0)
+{
+    <p class="text-muted">Nessun job. Avviane uno con “Genera con AI” dalla pagina script di un'idea.</p>
+}
+else
+{
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>Tipo</th>
+                <th>Idea</th>
+                <th>Stato</th>
+                <th>Creato (UTC)</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var j in Model)
+            {
+                <tr>
+                    <td>@j.Id</td>
+                    <td>@(j.Type switch { JobType.RenderVideo => "Genera video", JobType.GenerateImages => "Genera immagini", _ => "Genera script" })</td>
+                    <td>@(j.Type == JobType.GenerateScript ? $"Idea {j.TargetId}" : $"Script {j.TargetId}")</td>
+                    <td><span class="badge @StatusLabels.Badge(j.Status)">@StatusLabels.Name(j.Status)</span></td>
+                    <td>@j.CreatedAtUtc.ToString("dd/MM/yyyy HH:mm:ss")</td>
+                    <td class="text-end">
+                        <a asp-action="Details" asp-route-id="@j.Id" class="btn btn-sm btn-outline-primary">Dettagli</a>
+                        @if (j.Status == JobStatus.Succeeded && j.Type == JobType.RenderVideo)
+                        {
+                            <a asp-controller="Jobs" asp-action="Video" asp-route-id="@j.Id" class="btn btn-sm btn-success">Scarica MP4</a>
+                        }
+                        else if (j.Status == JobStatus.Succeeded && j.Type == JobType.GenerateImages)
+                        {
+                            <a asp-controller="Scripts" asp-action="Details" asp-route-id="@j.TargetId" class="btn btn-sm btn-success">Apri script</a>
+                        }
+                        else if (j.Status == JobStatus.Succeeded && j.ResultId is int scriptId)
+                        {
+                            <a asp-controller="Scripts" asp-action="Details" asp-route-id="@scriptId" class="btn btn-sm btn-success">Apri script</a>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}

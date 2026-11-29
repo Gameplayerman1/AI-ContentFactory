@@ -1,0 +1,58 @@
+﻿@model ChannelFormViewModel
+@{
+    var isNew = Model.Id == 0;
+    ViewData["Title"] = isNew ? "Nuovo canale" : "Modifica canale";
+}
+
+<h1 class="h3 mb-3">@ViewData["Title"]</h1>
+
+<form method="post" asp-antiforgery="true" style="max-width: 40rem">
+    <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+    <div class="mb-3">
+        <label asp-for="Name" class="form-label">Nome</label>
+        <input asp-for="Name" class="form-control" />
+        <span asp-validation-for="Name" class="text-danger"></span>
+    </div>
+
+    @if (isNew)
+    {
+        <div class="mb-3">
+            <label asp-for="Platform" class="form-label">Piattaforma</label>
+            <select asp-for="Platform" asp-items="Html.GetEnumSelectList<ChannelPlatform>()" class="form-select">
+                <option value="">Seleziona…</option>
+            </select>
+            <span asp-validation-for="Platform" class="text-danger"></span>
+        </div>
+    }
+    else
+    {
+        <input type="hidden" asp-for="Platform" />
+        <div class="mb-3">
+            <label class="form-label">Piattaforma</label>
+            <input class="form-control" value="@Model.Platform" disabled />
+            <div class="form-text">La piattaforma non è modificabile.</div>
+        </div>
+    }
+
+    <div class="mb-3">
+        <label asp-for="Niche" class="form-label">Nicchia</label>
+        <input asp-for="Niche" class="form-control" />
+        <span asp-validation-for="Niche" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Tone" class="form-label">Tono e linee guida (facoltativo)</label>
+        <textarea asp-for="Tone" class="form-control" rows="3"></textarea>
+        <span asp-validation-for="Tone" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3" style="max-width: 10rem">
+        <label asp-for="Language" class="form-label">Lingua</label>
+        <input asp-for="Language" class="form-control" />
+        <span asp-validation-for="Language" class="text-danger"></span>
+    </div>
+
+    <button type="submit" class="btn btn-primary">Salva</button>
+    <a asp-action="Index" class="btn btn-link">Annulla</a>
+</form>

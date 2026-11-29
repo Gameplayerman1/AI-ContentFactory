@@ -1,0 +1,75 @@
+﻿@model IdeaListViewModel
+@{
+    ViewData["Title"] = "Idee";
+}
+
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a asp-controller="Channels" asp-action="Index">Canali</a></li>
+        <li class="breadcrumb-item active" aria-current="page">@Model.Channel.Name</li>
+    </ol>
+</nav>
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 m-0">Idee di @Model.Channel.Name</h1>
+    <a asp-action="Create" asp-route-channelId="@Model.Channel.Id" class="btn btn-primary">Nuova idea</a>
+</div>
+
+@if (!Model.Channel.IsActive)
+{
+    <div class="alert alert-warning">Il canale è disattivato: non si possono creare nuove idee.</div>
+}
+
+@if (Model.Ideas.Count == 0)
+{
+    <p class="text-muted">Nessuna idea per questo canale.</p>
+}
+else
+{
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th>Idea</th>
+                <th>Stato</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var idea in Model.Ideas)
+            {
+                <tr>
+                    <td>
+                        <div class="fw-semibold">@idea.Title</div>
+                        @if (!string.IsNullOrEmpty(idea.Description))
+                        {
+                            <div class="small text-muted">@idea.Description</div>
+                        }
+                    </td>
+                    <td><span class="badge @StatusLabels.Badge(idea.Status)">@StatusLabels.Name(idea.Status)</span></td>
+                    <td class="text-end text-nowrap">
+                        <a asp-controller="Scripts" asp-action="Index" asp-route-ideaId="@idea.Id" class="btn btn-sm btn-outline-primary">Script</a>
+                        @if (idea.Status != IdeaStatus.Used)
+                        {
+                            <a asp-action="Edit" asp-route-id="@idea.Id" class="btn btn-sm btn-outline-secondary">Modifica</a>
+                        }
+                        @foreach (var target in Enum.GetValues<IdeaStatus>())
+                        {
+                            var allowed = idea.Status != IdeaStatus.Used
+                                && target != idea.Status
+                                && (target != IdeaStatus.Used || idea.Status == IdeaStatus.Approved);
+                            if (!allowed)
+                            {
+                                continue;
+                            }
+
+                            <form asp-action="SetStatus" asp-route-id="@idea.Id" method="post" class="d-inline">
+                                <input type="hidden" name="status" value="@target" />
+                                <button type="submit" class="btn btn-sm btn-outline-secondary">@StatusLabels.Action(target)</button>
+                            </form>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}

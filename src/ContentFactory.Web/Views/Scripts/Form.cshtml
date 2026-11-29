@@ -1,0 +1,27 @@
+﻿@model ScriptFormViewModel
+@{
+    var isNew = Model.Id == 0;
+    ViewData["Title"] = isNew ? "Nuovo script" : "Modifica script";
+}
+
+<h1 class="h3 mb-3">@ViewData["Title"]</h1>
+
+<form method="post" asp-antiforgery="true" style="max-width: 40rem">
+    <input type="hidden" asp-for="IdeaId" />
+    <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+    <div class="mb-3">
+        <label asp-for="Title" class="form-label">Titolo</label>
+        <input asp-for="Title" class="form-control" />
+        <span asp-validation-for="Title" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Hook" class="form-label">Hook (facoltativo)</label>
+        <textarea asp-for="Hook" class="form-control" rows="2"></textarea>
+        <span asp-validation-for="Hook" class="text-danger"></span>
+    </div>
+
+    <button type="submit" class="btn btn-primary">@(isNew ? "Crea e aggiungi scene" : "Salva")</button>
+    <a asp-action="Index" asp-route-ideaId="@Model.IdeaId" class="btn btn-link">Annulla</a>
+</form>

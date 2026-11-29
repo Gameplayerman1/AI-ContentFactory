@@ -1,0 +1,106 @@
+﻿@model JobDetailsViewModel
+@{
+    var job = Model.Job;
+    var isRender = job.Type == JobType.RenderVideo;
+    var isImages = job.Type == JobType.GenerateImages;
+    var usesScript = isRender || isImages;
+    ViewData["Title"] = $"Job {job.Id}";
+}
+@section Head {
+    @if (!job.IsFinished)
+    {
+        <meta http-equiv="refresh" content="3" />
+    }
+}
+
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a asp-action="Index">Job</a></li>
+        <li class="breadcrumb-item active" aria-current="page">Job @job.Id</li>
+    </ol>
+</nav>
+
+<h1 class="h3 mb-3">
+    @(isRender ? "Generazione video" : isImages ? "Generazione immagini" : "Generazione script")
+    <span class="badge @StatusLabels.Badge(job.Status)">@StatusLabels.Name(job.Status)</span>
+</h1>
+
+<dl class="row">
+    @if (usesScript)
+    {
+        <dt class="col-sm-3">Script</dt>
+        <dd class="col-sm-9">
+            @if (Model.Script is { } script)
+            {
+                <a asp-controller="Scripts" asp-action="Details" asp-route-id="@script.Id">@script.Title</a>
+            }
+            else
+            {
+                <span>@job.TargetId</span>
+            }
+        </dd>
+    }
+    else
+    {
+        <dt class="col-sm-3">Idea</dt>
+        <dd class="col-sm-9">
+            @if (Model.Idea is { } idea)
+            {
+                <a asp-controller="Scripts" asp-action="Index" asp-route-ideaId="@idea.Id">@idea.Title</a>
+            }
+            else
+            {
+                <span>@job.TargetId</span>
+            }
+        </dd>
+    }
+    <dt class="col-sm-3">Creato (UTC)</dt>
+    <dd class="col-sm-9">@job.CreatedAtUtc.ToString("dd/MM/yyyy HH:mm:ss")</dd>
+    <dt class="col-sm-3">Avviato (UTC)</dt>
+    <dd class="col-sm-9">@(job.StartedAtUtc?.ToString("dd/MM/yyyy HH:mm:ss") ?? "-")</dd>
+    <dt class="col-sm-3">Terminato (UTC)</dt>
+    <dd class="col-sm-9">@(job.FinishedAtUtc?.ToString("dd/MM/yyyy HH:mm:ss") ?? "-")</dd>
+    <dt class="col-sm-3">Tentativi</dt>
+    <dd class="col-sm-9">@job.Attempts</dd>
+</dl>
+
+@if (!job.IsFinished)
+{
+    <div class="alert alert-info">
+        @(job.Status == JobStatus.Pending ? "In attesa che il runner lo prenda in carico." : "Elaborazione in corso: può richiedere alcuni minuti.")
+        La pagina si aggiorna ogni 3 secondi.
+    </div>
+}
+else if (job.Status == JobStatus.Succeeded && isImages)
+{
+    <div class="alert alert-success">
+        Immagini generate in <code>script-@job.TargetId</code>.
+        <a asp-controller="Scripts" asp-action="Details" asp-route-id="@job.TargetId" class="btn btn-sm btn-success ms-2">Apri script</a>
+    </div>
+}
+else if (job.Status == JobStatus.Succeeded && isRender)
+{
+    <div class="alert alert-success">
+        Video pronto.
+        <a asp-action="Video" asp-route-id="@job.Id" class="btn btn-sm btn-success ms-2">Scarica MP4</a>
+    </div>
+}
+else if (job.Status == JobStatus.Succeeded && job.ResultId is int scriptId)
+{
+    <div class="alert alert-success">
+        Script generato.
+        <a asp-controller="Scripts" asp-action="Details" asp-route-id="@scriptId" class="btn btn-sm btn-success ms-2">Apri script</a>
+    </div>
+}
+else if (job.Status == JobStatus.Failed)
+{
+    <div class="alert alert-danger">@job.Error</div>
+    @if (usesScript && Model.Script is { } failedScript)
+    {
+        <a asp-controller="Scripts" asp-action="Details" asp-route-id="@failedScript.Id" class="btn btn-outline-primary">Torna allo script</a>
+    }
+    else if (Model.Idea is { } failedIdea)
+    {
+        <a asp-controller="Scripts" asp-action="Index" asp-route-ideaId="@failedIdea.Id" class="btn btn-outline-primary">Torna agli script dell'idea</a>
+    }
+}

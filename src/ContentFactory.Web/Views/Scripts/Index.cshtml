@@ -1,0 +1,65 @@
+﻿@model ScriptListViewModel
+@{
+    ViewData["Title"] = "Script";
+}
+
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a asp-controller="Channels" asp-action="Index">Canali</a></li>
+        <li class="breadcrumb-item"><a asp-controller="Ideas" asp-action="Index" asp-route-channelId="@Model.Idea.ChannelId">Idee</a></li>
+        <li class="breadcrumb-item active" aria-current="page">@Model.Idea.Title</li>
+    </ol>
+</nav>
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 m-0">Script di “@Model.Idea.Title”</h1>
+    @if (Model.Idea.Status == IdeaStatus.Approved)
+    {
+        <a asp-action="Create" asp-route-ideaId="@Model.Idea.Id" class="btn btn-primary">Nuovo script</a>
+    }
+</div>
+
+@if (Model.Idea.Status == IdeaStatus.Approved)
+{
+    <div class="d-flex gap-2">
+        <form asp-controller="ScriptGeneration" asp-action="Generate" asp-route-ideaId="@Model.Idea.Id" method="post">
+            <button type="submit" class="btn btn-success">Genera con AI</button>
+        </form>
+        <a asp-action="Create" asp-route-ideaId="@Model.Idea.Id" class="btn btn-primary">Nuovo script</a>
+    </div>
+}
+
+@if (Model.Scripts.Count == 0)
+{
+    <p class="text-muted">Nessuno script per questa idea.</p>
+}
+else
+{
+    <table class="table align-middle">
+        <thead>
+            <tr>
+                <th>Titolo</th>
+                <th>Stato</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var s in Model.Scripts)
+            {
+                <tr>
+                    <td>
+                        <div class="fw-semibold">@s.Title</div>
+                        @if (!string.IsNullOrEmpty(s.Hook))
+                        {
+                            <div class="small text-muted">@s.Hook</div>
+                        }
+                    </td>
+                    <td><span class="badge @StatusLabels.Badge(s.Status)">@StatusLabels.Name(s.Status)</span></td>
+                    <td class="text-end">
+                        <a asp-action="Details" asp-route-id="@s.Id" class="btn btn-sm btn-outline-primary">Apri</a>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
