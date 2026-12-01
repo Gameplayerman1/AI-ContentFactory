@@ -35,7 +35,9 @@ public class JobStoreTests
 
     // Le transizioni di stato passano dal service, come in produzione.
     private static JobService CreateService(ContentDbContext db)
-                => new(new JobStore(db), new IdeaStore(db), new ScriptStore(db), TimeProvider.System);
+                => new(
+                    new JobStore(db), new IdeaStore(db), new ScriptStore(db),
+                    new ChannelStore(db), new GenerationFormatStore(db), TimeProvider.System);
 
     private static PipelineJob NewJob(int targetId, DateTime? createdAt = null)
         => new(JobType.GenerateScript, targetId, createdAt ?? DateTime.UtcNow);

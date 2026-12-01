@@ -140,18 +140,24 @@ public sealed class JobRunnerServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ProcessNext_ChannelFormatInactive_MarksFailedWithoutCallingGenerator()
+    public async Task ProcessNext_FormatDeactivatedAfterEnqueue_MarksFailedWithoutCallingGenerator()
     {
         // Un formato inesistente non è rappresentabile su SQLite (la chiave esterna lo impedisce): qui si verifica l'inattivo.
+        // Il formato è attivo all'accodamento e viene disattivato prima dell'esecuzione: il runner deve rifiutarlo.
         int formatId;
         using (var scope = _provider.CreateScope())
         {
             var formats = scope.ServiceProvider.GetRequiredService<GenerationFormatService>();
             formatId = (await formats.CreateAsync("Disattivato", 1, 1, 3, 10, 30, 0, null)).Id;
-            await formats.SetActiveAsync(formatId, false);
         }
 
         var job = await SeedJobAsync(defaultFormatId: formatId);
+
+        using (var scope = _provider.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<GenerationFormatService>().SetActiveAsync(formatId, false);
+        }
+
         _generator.Response = ValidJson;
 
         Assert.True(await _runner.ProcessNextAsync());
@@ -164,6 +170,39 @@ public sealed class JobRunnerServiceTests : IDisposable
         Assert.Null(saved.ResultId);
         Assert.Equal(0, _generator.Calls);
         Assert.Empty(await ListScriptsAsync(job.TargetId));
+    }
+
+    [Fact]
+    public async Task Enqueue_ChannelFormatInactive_IsRejectedAndNoJobIsQueued()
+    {
+        int ideaId;
+        using (var scope = _provider.CreateScope())
+        {
+            var sp = scope.ServiceProvider;
+            var formats = sp.GetRequiredService<GenerationFormatService>();
+            var format = await formats.CreateAsync("Disattivato", 1, 1, 3, 10, 30, 0, null);
+            await formats.SetActiveAsync(format.Id, false);
+
+            var channels = sp.GetRequiredService<ChannelService>();
+            var channel = await channels.CreateAsync("Canale", ChannelPlatform.YouTube, "Tech", null, "it");
+            await channels.SetEditorialContextAsync(channel.Id, null, null, null, format.Id);
+
+            var ideas = sp.GetRequiredService<IdeaService>();
+            var idea = await ideas.CreateAsync(channel.Id, "Idea", "Descrizione");
+            await ideas.SetStatusAsync(idea.Id, IdeaStatus.Approved);
+            ideaId = idea.Id;
+        }
+
+        using (var scope = _provider.CreateScope())
+        {
+            var ex = await Assert.ThrowsAsync<JobValidationException>(
+                () => scope.ServiceProvider.GetRequiredService<JobService>().EnqueueGenerateScriptAsync(ideaId));
+
+            Assert.Equal(nameof(Channel.DefaultFormatId), ex.Field);
+        }
+
+        Assert.False(await _runner.ProcessNextAsync()); // la coda è vuota
+        Assert.Equal(0, _generator.Calls);
     }
 
     [Fact]

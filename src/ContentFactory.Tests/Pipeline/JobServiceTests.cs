@@ -1,4 +1,6 @@
-﻿using ContentFactory.Core.Ideas;
+﻿using ContentFactory.Core.Channels;
+using ContentFactory.Core.Formats;
+using ContentFactory.Core.Ideas;
 using ContentFactory.Core.Pipeline;
 using ContentFactory.Tests.Fakes;
 
@@ -9,11 +11,122 @@ public class JobServiceTests
     private readonly FakeIdeaStore _ideas = new();
     private readonly FakeJobStore _jobs = new();
     private readonly TestTimeProvider _time = new(new DateTime(2026, 6, 1, 10, 0, 0, DateTimeKind.Utc));
+    private readonly FakeChannelStore _channels = new();
+    private readonly FakeGenerationFormatStore _formats = new();
     private readonly JobService _service;
+    private readonly Channel _channel;
 
     public JobServiceTests()
     {
-        _service = new JobService(_jobs, _ideas, new FakeScriptStore(), _time);
+        _service = new JobService(_jobs, _ideas, new FakeScriptStore(), _channels, _formats, _time);
+        _channel = _channels.AddChannel(); // Id 1: è il canale delle idee di test.
+    }
+
+    // ---- Formato del canale ----
+
+    [Fact]
+    public async Task Enqueue_ChannelWithoutFormat_UsesDefaultAndCreatesJob()
+    {
+        var idea = await AddIdeaAsync(IdeaStatus.Approved);
+
+        var job = await _service.EnqueueGenerateScriptAsync(idea.Id);
+
+        Assert.Equal(JobStatus.Pending, job.Status);
+        Assert.Equal(1, _jobs.Count);
+    }
+
+    [Fact]
+    public async Task Enqueue_ChannelWithActiveFormat_CreatesJob()
+    {
+        var format = await AddFormatAsync(isActive: true);
+        SetChannelFormat(format.Id);
+        var idea = await AddIdeaAsync(IdeaStatus.Approved);
+
+        await _service.EnqueueGenerateScriptAsync(idea.Id);
+
+        Assert.Equal(1, _jobs.Count);
+    }
+
+    [Fact]
+    public async Task Enqueue_ChannelFormatNotFound_ThrowsAndCreatesNoJob()
+    {
+        SetChannelFormat(999);
+        var idea = await AddIdeaAsync(IdeaStatus.Approved);
+
+        var ex = await Assert.ThrowsAsync<JobValidationException>(
+            () => _service.EnqueueGenerateScriptAsync(idea.Id));
+
+        Assert.Equal(nameof(Channel.DefaultFormatId), ex.Field);
+        Assert.Contains("999", ex.Message);
+        Assert.Equal(0, _jobs.Count);
+    }
+
+    [Fact]
+    public async Task Enqueue_ChannelFormatInactive_ThrowsAndCreatesNoJob()
+    {
+        var format = await AddFormatAsync(isActive: false);
+        SetChannelFormat(format.Id);
+        var idea = await AddIdeaAsync(IdeaStatus.Approved);
+
+        var ex = await Assert.ThrowsAsync<JobValidationException>(
+            () => _service.EnqueueGenerateScriptAsync(idea.Id));
+
+        Assert.Equal(nameof(Channel.DefaultFormatId), ex.Field);
+        Assert.Contains(format.Name, ex.Message);
+        Assert.Equal(0, _jobs.Count);
+    }
+
+    [Fact]
+    public async Task Enqueue_FormatReactivated_IsAllowedAgain()
+    {
+        var format = await AddFormatAsync(isActive: false);
+        SetChannelFormat(format.Id);
+        var idea = await AddIdeaAsync(IdeaStatus.Approved);
+        await Assert.ThrowsAsync<JobValidationException>(() => _service.EnqueueGenerateScriptAsync(idea.Id));
+
+        format.SetActive(true, _time.Now);
+        await _service.EnqueueGenerateScriptAsync(idea.Id);
+
+        Assert.Equal(1, _jobs.Count);
+    }
+
+    [Fact]
+    public async Task Enqueue_UnknownChannel_ThrowsKeyNotFoundAndCreatesNoJob()
+    {
+        var idea = new Idea(999, "Idea", string.Empty, _time.Now);
+        idea.SetStatus(IdeaStatus.Approved, _time.Now);
+        await _ideas.AddAsync(idea);
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.EnqueueGenerateScriptAsync(idea.Id));
+
+        Assert.Equal(0, _jobs.Count);
+    }
+
+    [Fact]
+    public async Task Enqueue_IdeaNotApprovedWithUnusableFormat_ReportsApprovalFirst()
+    {
+        SetChannelFormat(999);
+        var idea = await AddIdeaAsync(IdeaStatus.New);
+
+        var ex = await Assert.ThrowsAsync<JobValidationException>(
+            () => _service.EnqueueGenerateScriptAsync(idea.Id));
+
+        Assert.Equal(nameof(PipelineJob.TargetId), ex.Field);
+    }
+
+    [Fact]
+    public async Task Enqueue_UnusableFormatWithActiveJob_ReportsFormatError()
+    {
+        // Il formato viene verificato prima del controllo sul job già in coda.
+        var idea = await AddIdeaAsync(IdeaStatus.Approved);
+        await _service.EnqueueGenerateScriptAsync(idea.Id);
+        SetChannelFormat(999);
+
+        var ex = await Assert.ThrowsAsync<JobValidationException>(
+            () => _service.EnqueueGenerateScriptAsync(idea.Id));
+
+        Assert.Equal(nameof(Channel.DefaultFormatId), ex.Field);
+        Assert.Equal(1, _jobs.Count);
     }
 
     // ---- Enqueue ----
@@ -298,6 +411,21 @@ public class JobServiceTests
         await _ideas.AddAsync(idea);
         return idea;
     }
+
+    private async Task<GenerationFormat> AddFormatAsync(bool isActive)
+    {
+        var format = new GenerationFormat("Formato di test", 2, 3, 3, 10, 30, 0, string.Empty, _time.Now);
+        if (!isActive)
+        {
+            format.SetActive(false, _time.Now);
+        }
+
+        await _formats.AddAsync(format);
+        return format;
+    }
+
+    private void SetChannelFormat(int formatId)
+        => _channel.SetEditorialContext(string.Empty, string.Empty, string.Empty, formatId, _time.Now);
 
     private async Task<PipelineJob> EnqueueAndTakeAsync()
     {

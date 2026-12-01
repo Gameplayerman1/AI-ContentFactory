@@ -1,4 +1,6 @@
-﻿using ContentFactory.Core.Ideas;
+﻿using ContentFactory.Core.Channels;
+using ContentFactory.Core.Formats;
+using ContentFactory.Core.Ideas;
 using ContentFactory.Core.Scripting;
 
 namespace ContentFactory.Core.Pipeline;
@@ -8,14 +10,19 @@ public class JobService
     private readonly IJobStore _store;
     private readonly IIdeaStore _ideaStore;
     private readonly IScriptStore _scriptStore;
+    private readonly IChannelStore _channelStore;
+    private readonly IGenerationFormatStore _formatStore;
     private readonly TimeProvider _timeProvider;
 
     public JobService(
-        IJobStore store, IIdeaStore ideaStore, IScriptStore scriptStore, TimeProvider timeProvider)
+        IJobStore store, IIdeaStore ideaStore, IScriptStore scriptStore,
+        IChannelStore channelStore, IGenerationFormatStore formatStore, TimeProvider timeProvider)
     {
         _store = store;
         _ideaStore = ideaStore;
         _scriptStore = scriptStore;
+        _channelStore = channelStore;
+        _formatStore = formatStore;
         _timeProvider = timeProvider;
     }
 
@@ -26,9 +33,15 @@ public class JobService
         int count = 50, CancellationToken cancellationToken = default)
         => _store.ListRecentAsync(count, cancellationToken);
 
-    /// <summary>Accoda la generazione di uno script per un'idea approvata.</summary>
-    /// <exception cref="KeyNotFoundException">Idea inesistente.</exception>
-    /// <exception cref="JobValidationException">Idea non approvata o generazione già in corso per l'idea.</exception>
+    /// <summary>
+    /// Accoda la generazione di uno script per un'idea approvata, solo se il formato del canale è utilizzabile
+    /// (nessun formato configurato = formato di sistema).
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">Idea o canale inesistente.</exception>
+    /// <exception cref="JobValidationException">
+    /// Idea non approvata, formato del canale inesistente o non attivo (campo <c>DefaultFormatId</c>),
+    /// o generazione già in corso per l'idea.
+    /// </exception>
     public async Task<PipelineJob> EnqueueGenerateScriptAsync(
         int ideaId, CancellationToken cancellationToken = default)
     {
@@ -38,6 +51,16 @@ public class JobService
         if (idea.Status != IdeaStatus.Approved)
         {
             throw new JobValidationException(nameof(PipelineJob.TargetId), "L'idea deve essere approvata.");
+        }
+
+        // Evita di accodare un job destinato a fallire: il runner ripete lo stesso controllo (il formato può cambiare nel frattempo).
+        var channel = await _channelStore.GetByIdAsync(idea.ChannelId, cancellationToken)
+                      ?? throw new KeyNotFoundException($"Canale {idea.ChannelId} non trovato.");
+
+        var resolution = await GenerationFormatResolver.ResolveAsync(channel, _formatStore, cancellationToken);
+        if (!resolution.IsUsable)
+        {
+            throw new JobValidationException(nameof(Channel.DefaultFormatId), resolution.Problem!);
         }
 
         if (await _store.HasActiveAsync(JobType.GenerateScript, ideaId, cancellationToken))

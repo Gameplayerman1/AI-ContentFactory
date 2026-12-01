@@ -1,4 +1,6 @@
-﻿using ContentFactory.Core.Ideas;
+﻿using ContentFactory.Core.Channels;
+using ContentFactory.Core.Formats;
+using ContentFactory.Core.Ideas;
 using ContentFactory.Core.Pipeline;
 using ContentFactory.Core.Scripting;
 using ContentFactory.Tests.Fakes;
@@ -11,11 +13,31 @@ public class JobServiceImageTests
     private readonly FakeScriptStore _scripts = new();
     private readonly FakeJobStore _jobs = new();
     private readonly TestTimeProvider _time = new(new DateTime(2026, 6, 1, 10, 0, 0, DateTimeKind.Utc));
+    private readonly FakeChannelStore _channels = new();
+    private readonly FakeGenerationFormatStore _formats = new();
     private readonly JobService _service;
+    private readonly Channel _channel;
 
     public JobServiceImageTests()
     {
-        _service = new JobService(_jobs, _ideas, _scripts, _time);
+        _service = new JobService(_jobs, _ideas, _scripts, _channels, _formats, _time);
+        _channel = _channels.AddChannel(); // Id 1: è il canale delle idee di test.
+    }
+
+    [Fact]
+    public async Task EnqueueImages_ChannelFormatInactive_IsNotAffected()
+    {
+        // Il formato riguarda solo la generazione dello script, non le immagini di uno script già esistente.
+        var format = new GenerationFormat("Disattivato", 1, 1, 3, 10, 30, 0, string.Empty, _time.Now);
+        format.SetActive(false, _time.Now);
+        await _formats.AddAsync(format);
+        _channel.SetEditorialContext(string.Empty, string.Empty, string.Empty, format.Id, _time.Now);
+        var script = await AddScriptAsync(ScriptStatus.Approved, sceneCount: 1);
+
+        var job = await _service.EnqueueGenerateImagesAsync(script.Id);
+
+        Assert.Equal(JobType.GenerateImages, job.Type);
+        Assert.Equal(1, _jobs.Count);
     }
 
     [Fact]

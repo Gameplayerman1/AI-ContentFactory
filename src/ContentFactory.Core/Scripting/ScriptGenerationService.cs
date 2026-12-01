@@ -106,24 +106,10 @@ public class ScriptGenerationService
     /// <summary>Nessun formato configurato → formato di sistema; formato configurato ma inutilizzabile → errore.</summary>
     private async Task<GenerationFormat> ResolveFormatAsync(Channel channel, CancellationToken cancellationToken)
     {
-        if (channel.DefaultFormatId is not { } formatId)
-        {
-            return GenerationFormat.Default;
-        }
+        var resolution = await GenerationFormatResolver.ResolveAsync(channel, _formats, cancellationToken);
 
-        var format = await _formats.GetByIdAsync(formatId, cancellationToken)
-                     ?? throw new ScriptValidationException(
-                         nameof(Channel.DefaultFormatId),
-                         $"Il formato di generazione {formatId} del canale non esiste.");
-
-        if (!format.IsActive)
-        {
-            throw new ScriptValidationException(
-                nameof(Channel.DefaultFormatId),
-                $"Il formato di generazione \"{format.Name}\" del canale non è attivo.");
-        }
-
-        return format;
+        return resolution.Format
+               ?? throw new ScriptValidationException(nameof(Channel.DefaultFormatId), resolution.Problem!);
     }
 
     private async Task<GeneratedScript> RequestScriptAsync(
