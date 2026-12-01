@@ -62,18 +62,17 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
     [Fact]
     public async Task Generate_Success_SendsConfiguredWorkflowAndSavesPng()
     {
-        _options.StylePromptSuffix = "stile fiaba";
         var png = ValidPng();
         var handler = SuccessHandler(pendingPolls: 2, png);
 
-        await Create(handler).GenerateAsync("prompt di scena", 123456789012L, _outputPath);
+        await Create(handler).GenerateAsync("prompt di scena", "negativo di test", 123456789012L, _outputPath);
 
         Assert.Equal(png, await File.ReadAllBytesAsync(_outputPath));
         Assert.False(File.Exists(_outputPath + ".tmp"));
 
         var post = Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post);
         var sent = JsonNode.Parse(post.Body!)!["prompt"]!;
-        Assert.Equal("prompt di scena, stile fiaba", sent["10"]!["inputs"]!["text"]!.GetValue<string>());
+        Assert.Equal("prompt di scena", sent["10"]!["inputs"]!["text"]!.GetValue<string>());
         Assert.Equal("negativo di test", sent["11"]!["inputs"]!["text"]!.GetValue<string>());
         Assert.Equal(123456789012L, sent["12"]!["inputs"]!["seed"]!.GetValue<long>());
         Assert.Equal(832, sent["13"]!["inputs"]!["width"]!.GetValue<int>());
@@ -89,6 +88,32 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         Assert.Contains("type=output", view.PathAndQuery);
     }
 
+    [Fact]
+    public async Task Generate_SendsPromptsAsGiven_IgnoringStyleSuffixAndNegativeFromOptions()
+    {
+        // Stile e negative prompt sono composti da ImagePromptBuilder: il generatore non aggiunge nulla.
+        _options.StylePromptSuffix = "suffisso da non aggiungere";
+        _options.NegativePrompt = "negativo di configurazione da non usare";
+        var handler = SuccessHandler();
+
+        await Create(handler).GenerateAsync("  soggetto, stile  ", "  negativo scelto  ", 5, _outputPath);
+
+        var sent = JsonNode.Parse(Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post).Body!)!["prompt"]!;
+        Assert.Equal("soggetto, stile", sent["10"]!["inputs"]!["text"]!.GetValue<string>());
+        Assert.Equal("negativo scelto", sent["11"]!["inputs"]!["text"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Generate_EmptyNegativePrompt_IsSentEmpty()
+    {
+        var handler = SuccessHandler();
+
+        await Create(handler).GenerateAsync("soggetto", string.Empty, 5, _outputPath);
+
+        var sent = JsonNode.Parse(Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post).Body!)!["prompt"]!;
+        Assert.Equal(string.Empty, sent["11"]!["inputs"]!["text"]!.GetValue<string>());
+    }
+
     // ---- Ripresa ----
 
     [Fact]
@@ -99,7 +124,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         await File.WriteAllBytesAsync(_outputPath, existing);
         var handler = SuccessHandler();
 
-        await Create(handler).GenerateAsync("prompt", 1, _outputPath);
+        await Create(handler).GenerateAsync("prompt", "negativo", 1, _outputPath);
 
         Assert.Empty(handler.Requests);
         Assert.Equal(existing, await File.ReadAllBytesAsync(_outputPath));
@@ -112,7 +137,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         await File.WriteAllBytesAsync(_outputPath, new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3 });
         var fresh = ValidPng(fill: 5);
 
-        await Create(SuccessHandler(image: fresh)).GenerateAsync("prompt", 1, _outputPath);
+        await Create(SuccessHandler(image: fresh)).GenerateAsync("prompt", "negativo", 1, _outputPath);
 
         Assert.Equal(fresh, await File.ReadAllBytesAsync(_outputPath));
     }
@@ -125,7 +150,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         var handler = new FakeHttpMessageHandler(_ => Text(HttpStatusCode.BadRequest, """{"error":"prompt non valido"}"""));
 
         var ex = await Assert.ThrowsAsync<ImageGenerationException>(
-            () => Create(handler).GenerateAsync("prompt", 1, _outputPath));
+            () => Create(handler).GenerateAsync("prompt", "negativo", 1, _outputPath));
 
         Assert.Contains("400", ex.Message);
         Assert.False(File.Exists(_outputPath));
@@ -137,7 +162,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         var handler = new FakeHttpMessageHandler(_ => throw new HttpRequestException("connessione rifiutata"));
 
         var ex = await Assert.ThrowsAsync<ImageGenerationException>(
-            () => Create(handler).GenerateAsync("prompt", 1, _outputPath));
+            () => Create(handler).GenerateAsync("prompt", "negativo", 1, _outputPath));
 
         Assert.Contains("ComfyUI", ex.Message);
         Assert.False(File.Exists(_outputPath));
@@ -154,7 +179,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         var handler = HistoryHandler(history);
 
         var ex = await Assert.ThrowsAsync<ImageGenerationException>(
-            () => Create(handler).GenerateAsync("prompt", 1, _outputPath));
+            () => Create(handler).GenerateAsync("prompt", "negativo", 1, _outputPath));
 
         Assert.Contains("CUDA out of memory", ex.Message);
         Assert.False(File.Exists(_outputPath));
@@ -167,7 +192,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         var handler = HistoryHandler(history);
 
         var ex = await Assert.ThrowsAsync<ImageGenerationException>(
-            () => Create(handler).GenerateAsync("prompt", 1, _outputPath));
+            () => Create(handler).GenerateAsync("prompt", "negativo", 1, _outputPath));
 
         Assert.Contains("senza produrre immagini", ex.Message);
         Assert.False(File.Exists(_outputPath));
@@ -179,7 +204,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         var handler = SuccessHandler(image: new byte[] { 1, 2, 3 });
 
         await Assert.ThrowsAsync<ImageGenerationException>(
-            () => Create(handler).GenerateAsync("prompt", 1, _outputPath));
+            () => Create(handler).GenerateAsync("prompt", "negativo", 1, _outputPath));
 
         Assert.False(File.Exists(_outputPath));
         Assert.False(File.Exists(_outputPath + ".tmp"));
@@ -192,7 +217,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         var handler = HistoryHandler("{}");
 
         var ex = await Assert.ThrowsAsync<ImageGenerationException>(
-            () => Create(handler).GenerateAsync("prompt", 1, _outputPath));
+            () => Create(handler).GenerateAsync("prompt", "negativo", 1, _outputPath));
 
         Assert.Contains("Timeout", ex.Message);
         Assert.False(File.Exists(_outputPath));
@@ -205,7 +230,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Create(SuccessHandler()).GenerateAsync("prompt", 1, _outputPath, cts.Token));
+            () => Create(SuccessHandler()).GenerateAsync("prompt", "negativo", 1, _outputPath, cts.Token));
 
         Assert.False(File.Exists(_outputPath));
     }
@@ -218,7 +243,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         var handler = SuccessHandler();
 
         await Assert.ThrowsAsync<ImageGenerationException>(
-            () => Create(handler).GenerateAsync(prompt, 1, _outputPath));
+            () => Create(handler).GenerateAsync(prompt, "negativo", 1, _outputPath));
 
         Assert.Empty(handler.Requests);
     }
@@ -232,7 +257,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         var handler = SuccessHandler();
 
         var ex = await Assert.ThrowsAsync<ImageGenerationException>(
-            () => Create(handler).GenerateAsync("prompt", 1, _outputPath));
+            () => Create(handler).GenerateAsync("prompt", "negativo", 1, _outputPath));
 
         Assert.Contains("non trovato", ex.Message);
         Assert.Empty(handler.Requests);
@@ -245,7 +270,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         var handler = SuccessHandler();
 
         var ex = await Assert.ThrowsAsync<ImageGenerationException>(
-            () => Create(handler).GenerateAsync("prompt", 1, _outputPath));
+            () => Create(handler).GenerateAsync("prompt", "negativo", 1, _outputPath));
 
         Assert.Contains("formato UI", ex.Message);
         Assert.Empty(handler.Requests);
@@ -262,7 +287,7 @@ public sealed class ComfyUiImageGeneratorTests : IDisposable
         var handler = SuccessHandler();
 
         var ex = await Assert.ThrowsAsync<ImageGenerationException>(
-            () => Create(handler).GenerateAsync("prompt", 1, _outputPath));
+            () => Create(handler).GenerateAsync("prompt", "negativo", 1, _outputPath));
 
         Assert.Contains($"nodo {nodeId}", ex.Message);
         Assert.Empty(handler.Requests);

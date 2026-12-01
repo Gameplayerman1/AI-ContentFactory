@@ -5,7 +5,7 @@ using ContentFactory.Core.Ai;
 
 namespace ContentFactory.Infrastructure.Ai;
 
-public class OllamaTextGenerator : ITextGenerator
+public class OllamaTextGenerator : ITextGenerator, IModelUnloader
 {
     private const int MaxErrorBodyLength = 300;
 
@@ -61,6 +61,38 @@ public class OllamaTextGenerator : ITextGenerator
         catch (JsonException ex)
         {
             throw new TextGenerationException("La risposta di Ollama non è interpretabile.", ex);
+        }
+    }
+
+    /// <summary>
+    /// Scarica il modello dalla memoria: una richiesta di generazione senza prompt e con <c>keep_alive: 0</c>
+    /// (comportamento documentato di Ollama).
+    /// </summary>
+    public async Task UnloadAsync(CancellationToken cancellationToken = default)
+    {
+        var body = new JsonObject { ["model"] = _options.Model, ["keep_alive"] = 0 };
+
+        try
+        {
+            using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+            using var response = await _http.PostAsync("api/generate", content, cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var text = await response.Content.ReadAsStringAsync(cancellationToken);
+                throw new TextGenerationException(
+                    $"Ollama ha risposto {(int)response.StatusCode} scaricando il modello: {Truncate(text)}");
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new TextGenerationException(
+                $"Impossibile contattare Ollama su {_http.BaseAddress} per scaricare il modello.", ex);
+        }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TextGenerationException(
+                $"Timeout: Ollama non ha risposto entro {_options.TimeoutSeconds} secondi allo scaricamento del modello.", ex);
         }
     }
 

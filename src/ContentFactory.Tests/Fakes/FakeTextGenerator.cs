@@ -14,6 +14,12 @@ public sealed class FakeTextGenerator : ITextGenerator
     /// <summary>Errore sollevato quando la coda è vuota (ha la precedenza su <see cref="Response"/>).</summary>
     public Exception? Failure { get; set; }
 
+    /// <summary>
+    /// Se valorizzata (e la coda è vuota, senza <see cref="Failure"/>), produce la risposta dai prompt ricevuti
+    /// (sistema, utente): serve ai test in cui la risposta dipende dal numero di scene o dal contenuto.
+    /// </summary>
+    public Func<string, string, string>? Responder { get; set; }
+
     public int Calls { get; private set; }
 
     public string? LastSystemPrompt { get; private set; }
@@ -63,6 +69,11 @@ public sealed class FakeTextGenerator : ITextGenerator
         if (Failure is not null)
         {
             throw Failure;
+        }
+
+        if (Responder is not null)
+        {
+            return Task.FromResult(Responder(systemPrompt, userPrompt));
         }
 
         return Task.FromResult(Response);

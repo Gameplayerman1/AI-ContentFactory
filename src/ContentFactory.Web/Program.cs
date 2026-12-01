@@ -49,11 +49,15 @@ builder.Services.AddScoped<ScriptService>();
 var ollamaOptions = builder.Configuration.GetSection("Ollama").Get<OllamaOptions>() ?? new OllamaOptions();
 builder.Services.AddSingleton(ollamaOptions);
 
-builder.Services.AddHttpClient<ITextGenerator, OllamaTextGenerator>(client =>
+builder.Services.AddHttpClient<OllamaTextGenerator>(client =>
 {
     client.BaseAddress = new Uri(ollamaOptions.BaseUrl.TrimEnd('/') + "/");
     client.Timeout = TimeSpan.FromSeconds(ollamaOptions.TimeoutSeconds);
 });
+
+// Lo stesso generatore Ollama genera il testo e può scaricare il modello dalla memoria della scheda video.
+builder.Services.AddTransient<ITextGenerator>(sp => sp.GetRequiredService<OllamaTextGenerator>());
+builder.Services.AddTransient<IModelUnloader>(sp => sp.GetRequiredService<OllamaTextGenerator>());
 
 builder.Services.AddScoped<ScriptGenerationService>();
 builder.Services.AddScoped<IdeaGenerationService>();
@@ -66,6 +70,7 @@ builder.Services.AddHostedService<JobRunnerService>();
 // Visual profiles
 builder.Services.AddScoped<IVisualProfileStore, VisualProfileStore>();
 builder.Services.AddScoped<VisualProfileService>();
+builder.Services.AddScoped<ScriptVisualService>();
 
 // Generation formats
 builder.Services.AddScoped<IGenerationFormatStore, GenerationFormatStore>();
@@ -79,6 +84,12 @@ builder.Services.AddSingleton<IVideoRenderer, FfmpegVideoRenderer>();
 // Immagini (ComfyUI)
 var comfyOptions = builder.Configuration.GetSection("ComfyUi").Get<ComfyUiOptions>() ?? new ComfyUiOptions();
 builder.Services.AddSingleton(comfyOptions);
+builder.Services.AddSingleton<SceneImageMetadataStore>();
+
+// Traduzione inglese delle descrizioni delle scene (una chiamata per script) e sua cache su file.
+builder.Services.AddSingleton<SceneTranslationStore>();
+builder.Services.AddScoped<SceneDescriptionTranslator>();
+builder.Services.AddScoped<SceneTranslationService>();
 
 // Il timeout (300 s per immagine, coda inclusa) è gestito dal generatore.
 builder.Services.AddHttpClient<IImageGenerator, ComfyUiImageGenerator>(client =>

@@ -187,14 +187,60 @@ public class JobRunnerService : BackgroundService
 
         var options = services.GetRequiredService<ComfyUiOptions>();
         var generator = services.GetRequiredService<IImageGenerator>();
+        var metadata = services.GetRequiredService<SceneImageMetadataStore>();
+
+        // Si generano solo le immagini mancanti: un PNG completo non si tocca (né l'immagine né i suoi metadati).
+        var pending = script.Scenes
+            .Where(s => !ComfyUiImageGenerator.IsCompletePng(options.OutputPathFor(script.Id, s.Order)))
+            .ToList();
+
+        if (pending.Count == 0)
+        {
+            _logger.LogInformation("Job {JobId}: nessuna immagine mancante.", job.Id);
+            return script.Id;
+        }
+
+        // Descrizioni inglesi per SDXL: una sola chiamata per tutte le scene dello script (anche se ne servono
+        // poche, per tenere uniforme la descrizione dei personaggi), riutilizzata finché le descrizioni originali
+        // non cambiano. Se la traduzione fallisce il job fallisce: nessun ripiego sul testo originale.
+        var translations = await services.GetRequiredService<SceneTranslationService>().GetAsync(script, ct);
+        _logger.LogInformation(
+            translations.Reused
+                ? "Job {JobId}: traduzioni delle descrizioni riutilizzate."
+                : "Job {JobId}: descrizioni delle scene tradotte in inglese.",
+            job.Id);
 
         foreach (var scene in script.Scenes)
         {
             ct.ThrowIfCancellationRequested();
 
+            var imagePath = options.OutputPathFor(script.Id, scene.Order);
+
+            if (ComfyUiImageGenerator.IsCompletePng(imagePath))
+            {
+                _logger.LogInformation(
+                    "Job {JobId}: immagine scena {Order}/{Total} già presente, non modificata.",
+                    job.Id, scene.Order, script.Scenes.Count);
+                continue;
+            }
+
+            var content = translations.File.ImageContentFor(scene.Order)
+                          ?? throw new ImageGenerationException(
+                              $"Traduzione mancante per la scena {scene.Order}.");
+
+            // Prompt composto dai campi strutturati della scena (personaggi presenti, azioni e ambiente, colori,
+            // luce) e dallo snapshot del profilo visivo dello script (stile e tecnica; palette e luce solo come predefiniti).
+            var prompt = ImagePromptBuilder.Build(
+                content, script.Visual, options.StylePromptSuffix, options.NegativePrompt);
+
             var seed = (long)script.Id * 1000 + scene.Order;
-            await generator.GenerateAsync(
-                scene.VisualDescription, seed, options.OutputPathFor(script.Id, scene.Order), ct);
+            await generator.GenerateAsync(prompt.Positive, prompt.Negative, seed, imagePath, ct);
+
+            // I metadati si scrivono dopo il PNG: descrivono l'immagine appena generata. L'impronta usa la
+            // descrizione originale; quella inglese è registrata per audit.
+            await metadata.SaveAsync(
+                script.Id, scene.Order, scene.VisualDescription, script.Visual, prompt, seed, attempt: 0,
+                englishDescription: prompt.SceneText, cancellationToken: ct);
 
             _logger.LogInformation(
                 "Job {JobId}: immagine scena {Order}/{Total} pronta.", job.Id, scene.Order, script.Scenes.Count);

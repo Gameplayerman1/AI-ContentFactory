@@ -28,7 +28,8 @@ public class ComfyUiImageGenerator : IImageGenerator
     }
 
     public async Task GenerateAsync(
-        string prompt, long seed, string outputPath, CancellationToken cancellationToken = default)
+        string prompt, string negativePrompt, long seed, string outputPath,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(prompt))
         {
@@ -46,7 +47,7 @@ public class ComfyUiImageGenerator : IImageGenerator
             return;
         }
 
-        var workflow = BuildWorkflow(prompt, seed);
+        var workflow = BuildWorkflow(prompt, negativePrompt, seed);
         var outputDirectory = Path.GetDirectoryName(outputPath)
                               ?? throw new ImageGenerationException("Percorso di output non valido.");
         var tempPath = outputPath + ".tmp";
@@ -133,7 +134,8 @@ public class ComfyUiImageGenerator : IImageGenerator
 
     // ---- Workflow ----
 
-    private JsonObject BuildWorkflow(string prompt, long seed)
+    // I prompt arrivano già composti (ImagePromptBuilder): qui non si aggiunge nulla.
+    private JsonObject BuildWorkflow(string prompt, string? negativePrompt, long seed)
     {
         JsonNode? root;
         try
@@ -170,9 +172,8 @@ public class ComfyUiImageGenerator : IImageGenerator
         var sampler = GetInputs(workflow, SeedNode, "KSampler");
         var latent = GetInputs(workflow, SizeNode, "EmptyLatentImage");
 
-        var suffix = _options.StylePromptSuffix?.Trim();
-        positive["text"] = string.IsNullOrEmpty(suffix) ? prompt.Trim() : $"{prompt.Trim()}, {suffix}";
-        negative["text"] = _options.NegativePrompt;
+        positive["text"] = prompt.Trim();
+        negative["text"] = negativePrompt?.Trim() ?? string.Empty;
         sampler["seed"] = seed & long.MaxValue;
         latent["width"] = _options.Width;
         latent["height"] = _options.Height;
