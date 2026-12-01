@@ -1,4 +1,5 @@
 ﻿using ContentFactory.Core.Ai;
+using ContentFactory.Core.Channels;
 using ContentFactory.Core.Pipeline;
 using ContentFactory.Core.Scripting;
 using ContentFactory.Core.Video;
@@ -226,6 +227,8 @@ public class JobRunnerService : BackgroundService
     {
         TextGenerationException => ex.Message,
         VideoRenderException => ex.Message,
+        ScriptValidationException { Field: nameof(Channel.DefaultFormatId) } fv
+            => $"Formato di generazione non utilizzabile: {fv.Message}",
         ScriptValidationException sv => $"Script generato non valido ({sv.Field}): {sv.Message}",
         KeyNotFoundException => ex.Message,
         ImageGenerationException => ex.Message,

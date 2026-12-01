@@ -4,8 +4,14 @@ namespace ContentFactory.Tests.Fakes;
 
 public sealed class FakeTextGenerator : ITextGenerator
 {
+    private readonly Queue<(string? Response, Exception? Failure)> _queue = new();
+    private readonly List<string> _userPrompts = new();
+    private readonly List<string> _systemPrompts = new();
+
+    /// <summary>Risposta usata quando la coda di risposte è vuota.</summary>
     public string Response { get; set; } = "{}";
 
+    /// <summary>Errore sollevato quando la coda è vuota (ha la precedenza su <see cref="Response"/>).</summary>
     public Exception? Failure { get; set; }
 
     public int Calls { get; private set; }
@@ -14,12 +20,45 @@ public sealed class FakeTextGenerator : ITextGenerator
 
     public string? LastUserPrompt { get; private set; }
 
+    /// <summary>Prompt utente di tutte le chiamate, in ordine.</summary>
+    public IReadOnlyList<string> UserPrompts => _userPrompts;
+
+    /// <summary>Prompt di sistema di tutte le chiamate, in ordine.</summary>
+    public IReadOnlyList<string> SystemPrompts => _systemPrompts;
+
+    /// <summary>Accoda una risposta per la prossima chiamata libera (le chiamate successive usano le risposte in ordine).</summary>
+    public FakeTextGenerator Enqueue(string response)
+    {
+        _queue.Enqueue((response, null));
+        return this;
+    }
+
+    /// <summary>Accoda un errore per la prossima chiamata libera.</summary>
+    public FakeTextGenerator EnqueueFailure(Exception failure)
+    {
+        _queue.Enqueue((null, failure));
+        return this;
+    }
+
     public Task<string> GenerateJsonAsync(
         string systemPrompt, string userPrompt, string jsonSchema, CancellationToken cancellationToken = default)
     {
         Calls++;
         LastSystemPrompt = systemPrompt;
         LastUserPrompt = userPrompt;
+        _systemPrompts.Add(systemPrompt);
+        _userPrompts.Add(userPrompt);
+
+        if (_queue.Count > 0)
+        {
+            var (queuedResponse, queuedFailure) = _queue.Dequeue();
+            if (queuedFailure is not null)
+            {
+                throw queuedFailure;
+            }
+
+            return Task.FromResult(queuedResponse!);
+        }
 
         if (Failure is not null)
         {

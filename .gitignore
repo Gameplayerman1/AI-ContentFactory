@@ -361,3 +361,15 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Generated media
+/data/images/
+/data/videos/
+
+# Local database
+/data/*.db
+/data/*.db-shm
+/data/*.db-wal
+
+# Local AI models and tools
+/tools/

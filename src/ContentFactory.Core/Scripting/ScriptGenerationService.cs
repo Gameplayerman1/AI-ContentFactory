@@ -1,16 +1,13 @@
 ﻿using System.Text.Json;
 using ContentFactory.Core.Ai;
 using ContentFactory.Core.Channels;
+using ContentFactory.Core.Formats;
 using ContentFactory.Core.Ideas;
 
 namespace ContentFactory.Core.Scripting;
 
 public class ScriptGenerationService
 {
-    private const string SystemPrompt =
-        "Sei uno sceneggiatore esperto di YouTube Shorts. " +
-        "Rispondi esclusivamente con un oggetto JSON conforme allo schema richiesto, senza testo aggiuntivo.";
-
     private const string ResponseSchema = """
         {
           "type": "object",
@@ -40,21 +37,30 @@ public class ScriptGenerationService
     private readonly IdeaService _ideas;
     private readonly ChannelService _channels;
     private readonly ScriptService _scripts;
+    private readonly IGenerationFormatStore _formats;
 
     public ScriptGenerationService(
-        ITextGenerator generator, IdeaService ideas, ChannelService channels, ScriptService scripts)
+        ITextGenerator generator, IdeaService ideas, ChannelService channels, ScriptService scripts,
+        IGenerationFormatStore formats)
     {
         _generator = generator;
         _ideas = ideas;
         _channels = channels;
         _scripts = scripts;
+        _formats = formats;
     }
 
-    /// <summary>Genera e salva uno script in bozza (con le scene) per un'idea approvata.</summary>
+    /// <summary>
+    /// Genera e salva uno script in bozza (con le scene) per un'idea approvata, nel rispetto del formato del canale.
+    /// Se il risultato non rispetta il formato viene fatto un solo nuovo tentativo, indicando al modello i problemi trovati.
+    /// </summary>
     /// <param name="sourceJobId">Job che richiede la generazione, se presente: viene registrato sullo script.</param>
     /// <exception cref="KeyNotFoundException">Idea o canale inesistente.</exception>
-    /// <exception cref="TextGenerationException">Errore del provider o JSON non interpretabile.</exception>
-    /// <exception cref="ScriptValidationException">Idea non approvata o contenuto generato non valido (nulla viene salvato).</exception>
+    /// <exception cref="TextGenerationException">Errore del provider o JSON non interpretabile (nessun nuovo tentativo).</exception>
+    /// <exception cref="ScriptValidationException">
+    /// Idea non approvata, formato del canale inesistente o non attivo, risultato non conforme al formato
+    /// anche dopo il nuovo tentativo, o contenuto non valido. In tutti i casi nulla viene salvato.
+    /// </exception>
     public async Task<Script> GenerateAsync(
         int ideaId, CancellationToken cancellationToken = default, int? sourceJobId = null)
     {
@@ -70,47 +76,85 @@ public class ScriptGenerationService
         var channel = await _channels.GetAsync(idea.ChannelId, cancellationToken)
                       ?? throw new KeyNotFoundException($"Canale {idea.ChannelId} non trovato.");
 
-        var json = await _generator.GenerateJsonAsync(
-            SystemPrompt, BuildUserPrompt(channel, idea), ResponseSchema, cancellationToken);
+        var format = await ResolveFormatAsync(channel, cancellationToken);
+        var prompt = ScriptPromptBuilder.Build(channel, idea, format);
 
-        var generated = Parse(json);
+        var generated = await RequestScriptAsync(prompt.System, prompt.User, cancellationToken);
+        var validation = ScriptFormatValidator.Validate(ToTransientScript(ideaId, generated), format);
 
-        // Nessuna correzione dei valori: la validazione di ScriptService decide se lo script è accettabile.
-        var scenes = (generated.Scenes ?? new List<GeneratedScene>())
+        if (!validation.IsValid)
+        {
+            // Un solo nuovo tentativo, con i problemi riscontrati come indicazioni correttive.
+            var retryUser = BuildRetryPrompt(prompt.User, validation);
+            generated = await RequestScriptAsync(prompt.System, retryUser, cancellationToken);
+            validation = ScriptFormatValidator.Validate(ToTransientScript(ideaId, generated), format);
+
+            if (!validation.IsValid)
+            {
+                throw new ScriptValidationException(
+                    validation.Issues[0].Field,
+                    "Il modello non ha prodotto uno script conforme al formato dopo un nuovo tentativo:" +
+                    Environment.NewLine + validation.ToText());
+            }
+        }
+
+        // Unico salvataggio: avviene solo dopo la validazione di formato.
+        return await _scripts.CreateAsync(
+            ideaId, generated.Title, generated.Hook, ToSceneInputs(generated), sourceJobId, cancellationToken);
+    }
+
+    /// <summary>Nessun formato configurato → formato di sistema; formato configurato ma inutilizzabile → errore.</summary>
+    private async Task<GenerationFormat> ResolveFormatAsync(Channel channel, CancellationToken cancellationToken)
+    {
+        if (channel.DefaultFormatId is not { } formatId)
+        {
+            return GenerationFormat.Default;
+        }
+
+        var format = await _formats.GetByIdAsync(formatId, cancellationToken)
+                     ?? throw new ScriptValidationException(
+                         nameof(Channel.DefaultFormatId),
+                         $"Il formato di generazione {formatId} del canale non esiste.");
+
+        if (!format.IsActive)
+        {
+            throw new ScriptValidationException(
+                nameof(Channel.DefaultFormatId),
+                $"Il formato di generazione \"{format.Name}\" del canale non è attivo.");
+        }
+
+        return format;
+    }
+
+    private async Task<GeneratedScript> RequestScriptAsync(
+        string systemPrompt, string userPrompt, CancellationToken cancellationToken)
+    {
+        var json = await _generator.GenerateJsonAsync(systemPrompt, userPrompt, ResponseSchema, cancellationToken);
+        return Parse(json);
+    }
+
+    private static string BuildRetryPrompt(string userPrompt, ScriptFormatValidationResult validation)
+        => userPrompt + Environment.NewLine + Environment.NewLine +
+           "CORREZIONI RICHIESTE" + Environment.NewLine +
+           "Il tentativo precedente non rispetta i vincoli di formato:" + Environment.NewLine +
+           validation.ToText() + Environment.NewLine +
+           "Genera di nuovo lo script completo correggendo questi problemi.";
+
+    // Nessuna correzione dei valori: validator e ScriptService decidono se lo script è accettabile.
+    private static List<SceneInput> ToSceneInputs(GeneratedScript generated)
+        => (generated.Scenes ?? new List<GeneratedScene>())
             .Select(s => new SceneInput(
                 s.Narration ?? string.Empty,
                 s.VisualDescription ?? string.Empty,
                 s.EstimatedDurationSeconds))
             .ToList();
 
-        return await _scripts.CreateAsync(
-            ideaId, generated.Title, generated.Hook, scenes, sourceJobId, cancellationToken);
-    }
-
-    private static string BuildUserPrompt(Channel channel, Idea idea)
+    // Script non persistito, usato solo per la verifica di formato (la data non viene letta dal validator).
+    private static Script ToTransientScript(int ideaId, GeneratedScript generated)
     {
-        var tone = string.IsNullOrWhiteSpace(channel.Tone) ? "non specificato" : channel.Tone;
-        var description = string.IsNullOrWhiteSpace(idea.Description) ? "nessuna" : idea.Description;
-
-        return $"""
-            Crea lo script completo di uno YouTube Short a partire dall'idea seguente.
-
-            Canale: {channel.Name}
-            Nicchia: {channel.Niche}
-            Tono e linee guida: {tone}
-            Lingua dei testi (codice): {channel.Language}
-
-            Idea: {idea.Title}
-            Descrizione: {description}
-
-            Requisiti:
-            - Scrivi tutti i testi nella lingua indicata.
-            - Titolo: massimo 100 caratteri.
-            - Hook: una frase che cattura l'attenzione nei primi 3 secondi, massimo 200 caratteri.
-            - Da 5 a 8 scene, in ordine cronologico.
-            - Ogni scena ha una narrazione (il testo letto dalla voce), una descrizione visiva (cosa si vede a schermo) e una durata in secondi, intera, tra 3 e 10.
-            - Durata totale non superiore a 60 secondi.
-            """;
+        var script = new Script(ideaId, generated.Title ?? string.Empty, generated.Hook ?? string.Empty, DateTime.UnixEpoch);
+        script.ReplaceScenes(ToSceneInputs(generated), DateTime.UnixEpoch);
+        return script;
     }
 
     private static GeneratedScript Parse(string json)

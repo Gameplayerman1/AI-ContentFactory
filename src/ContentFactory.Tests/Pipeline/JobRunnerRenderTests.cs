@@ -1,5 +1,6 @@
 ﻿using ContentFactory.Core.Ai;
 using ContentFactory.Core.Channels;
+using ContentFactory.Core.Formats;
 using ContentFactory.Core.Ideas;
 using ContentFactory.Core.Pipeline;
 using ContentFactory.Core.Scripting;
@@ -40,6 +41,7 @@ public sealed class JobRunnerRenderTests : IDisposable
         services.AddScoped<IIdeaStore, IdeaStore>();
         services.AddScoped<IScriptStore, ScriptStore>();
         services.AddScoped<IJobStore, JobStore>();
+        services.AddScoped<IGenerationFormatStore, GenerationFormatStore>();
         services.AddScoped<ChannelService>();
         services.AddScoped<IdeaService>();
         services.AddScoped<ScriptService>();
