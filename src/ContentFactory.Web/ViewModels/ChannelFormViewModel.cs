@@ -12,6 +12,11 @@ public class ChannelFormViewModel
     public string? Tone { get; set; }
     public string? Language { get; set; }
 
+    // Contesto editoriale (facoltativo): vuoto = nessuna indicazione.
+    public string? Audience { get; set; }
+    public string? Guidelines { get; set; }
+    public string? AvoidTopics { get; set; }
+
     /// <summary>Formato di generazione scelto (null = formato di sistema).</summary>
     public int? DefaultFormatId { get; set; }
 

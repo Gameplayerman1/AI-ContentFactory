@@ -39,13 +39,18 @@ public class ChannelsControllerTests
         return format;
     }
 
-    private static ChannelFormViewModel Model(string name = "Nuovo", int? formatId = null) => new()
+    private static ChannelFormViewModel Model(
+        string name = "Nuovo", int? formatId = null,
+        string? audience = null, string? guidelines = null, string? avoidTopics = null) => new()
     {
         Name = name,
         Platform = ChannelPlatform.YouTube,
         Niche = "Tech",
         Tone = null,
         Language = "it",
+        Audience = audience,
+        Guidelines = guidelines,
+        AvoidTopics = avoidTopics,
         DefaultFormatId = formatId
     };
 
@@ -265,6 +270,148 @@ public class ChannelsControllerTests
         // Il filtro [NotFoundOnKeyNotFound] la trasforma in 404 durante una richiesta reale.
         await Assert.ThrowsAsync<KeyNotFoundException>(
             () => _controller.Edit(999, Model(), CancellationToken.None));
+    }
+
+    // ---- Contesto editoriale ----
+
+    [Fact]
+    public async Task Create_Get_HasEmptyEditorialFields()
+    {
+        var model = FormModel(await _controller.Create(CancellationToken.None));
+
+        Assert.Null(model.Audience);
+        Assert.Null(model.Guidelines);
+        Assert.Null(model.AvoidTopics);
+    }
+
+    [Fact]
+    public async Task Create_Post_SavesEditorialFieldsTogetherWithFormat()
+    {
+        var format = await AddFormatAsync("Attivo");
+
+        var result = await _controller.Create(
+            Model(formatId: format.Id, audience: " adulti ", guidelines: "linee", avoidTopics: "temi"),
+            CancellationToken.None);
+
+        Assert.IsType<RedirectToActionResult>(result);
+        var channel = (await _channels.ListAsync()).Single();
+        Assert.Equal(("adulti", "linee", "temi"), (channel.Audience, channel.Guidelines, channel.AvoidTopics));
+        Assert.Equal(format.Id, channel.DefaultFormatId);
+        Assert.Equal(1, _channelStore.AddCalls);
+    }
+
+    [Fact]
+    public async Task Create_Post_EmptyEditorial_KeepsServiceBehavior()
+    {
+        await _controller.Create(Model(), CancellationToken.None);
+
+        var channel = (await _channels.ListAsync()).Single();
+        Assert.Equal((string.Empty, string.Empty, string.Empty),
+            (channel.Audience, channel.Guidelines, channel.AvoidTopics));
+    }
+
+    [Theory]
+    [InlineData(nameof(Channel.Audience), Channel.AudienceMaxLength)]
+    [InlineData(nameof(Channel.Guidelines), Channel.GuidelinesMaxLength)]
+    [InlineData(nameof(Channel.AvoidTopics), Channel.AvoidTopicsMaxLength)]
+    public async Task Create_Post_OverLimit_ShowsErrorOnFieldKeepsAllValuesAndSavesNothing(string field, int max)
+    {
+        var active = await AddFormatAsync("Attivo");
+        var model = Model(formatId: active.Id, audience: "pubblico", guidelines: "linee", avoidTopics: "temi");
+        typeof(ChannelFormViewModel).GetProperty(field)!.SetValue(model, new string('x', max + 1));
+
+        var result = await _controller.Create(model, CancellationToken.None);
+
+        var shown = FormModel(result);
+        Assert.True(HasErrorOn(field));
+        Assert.Same(model, shown);
+        Assert.Equal(max + 1, ((string)typeof(ChannelFormViewModel).GetProperty(field)!.GetValue(shown)!).Length);
+        Assert.Equal(active.Id, shown.DefaultFormatId);
+        Assert.Single(shown.FormatOptions);
+        Assert.Equal(0, _channelStore.Count);
+    }
+
+    [Fact]
+    public async Task Edit_Get_PrefillsEditorialFields()
+    {
+        var channel = await _channels.CreateAsync(
+            "Canale", ChannelPlatform.YouTube, "Tech", null, "it",
+            new ChannelEditorialSettings("adulti", "linee", "temi", null));
+
+        var model = FormModel(await _controller.Edit(channel.Id, CancellationToken.None));
+
+        Assert.Equal(("adulti", "linee", "temi"), (model.Audience, model.Guidelines, model.AvoidTopics));
+    }
+
+    [Fact]
+    public async Task Edit_Post_ChangingOnlyTheName_KeepsEditorialContextWhenFormIsEchoed()
+    {
+        var channel = await _channels.CreateAsync(
+            "Canale", ChannelPlatform.YouTube, "Tech", null, "it",
+            new ChannelEditorialSettings("adulti", "linee", "temi", null));
+        var form = FormModel(await _controller.Edit(channel.Id, CancellationToken.None));
+        form.Name = "Rinominato";
+
+        var result = await _controller.Edit(channel.Id, form, CancellationToken.None);
+
+        Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal("Rinominato", channel.Name);
+        Assert.Equal(("adulti", "linee", "temi"), (channel.Audience, channel.Guidelines, channel.AvoidTopics));
+    }
+
+    [Fact]
+    public async Task Edit_Post_BlankFields_ClearThemExplicitly()
+    {
+        var channel = await _channels.CreateAsync(
+            "Canale", ChannelPlatform.YouTube, "Tech", null, "it",
+            new ChannelEditorialSettings("adulti", "linee", "temi", null));
+
+        await _controller.Edit(channel.Id, Model(name: "Canale"), CancellationToken.None);
+
+        Assert.Equal((string.Empty, string.Empty, string.Empty),
+            (channel.Audience, channel.Guidelines, channel.AvoidTopics));
+    }
+
+    [Fact]
+    public async Task Edit_Post_SavesEditorialAndFormatInASingleSave()
+    {
+        var format = await AddFormatAsync("Attivo");
+        var channel = _channelStore.AddChannel("Canale");
+
+        var result = await _controller.Edit(
+            channel.Id, Model(name: "Canale", formatId: format.Id, audience: "a", guidelines: "g", avoidTopics: "t"),
+            CancellationToken.None);
+
+        Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(("a", "g", "t", (int?)format.Id),
+            (channel.Audience, channel.Guidelines, channel.AvoidTopics, channel.DefaultFormatId));
+        Assert.Equal(1, _channelStore.UpdateCalls);
+    }
+
+    [Theory]
+    [InlineData(nameof(Channel.Audience), Channel.AudienceMaxLength)]
+    [InlineData(nameof(Channel.Guidelines), Channel.GuidelinesMaxLength)]
+    [InlineData(nameof(Channel.AvoidTopics), Channel.AvoidTopicsMaxLength)]
+    public async Task Edit_Post_OverLimit_ShowsErrorKeepsTypedValuesAndLeavesChannelUntouched(string field, int max)
+    {
+        var stored = await AddFormatAsync("Vecchio");
+        var channel = await _channels.CreateAsync(
+            "Canale", ChannelPlatform.YouTube, "Tech", null, "it",
+            new ChannelEditorialSettings("adulti", "linee", "temi", stored.Id));
+        stored.SetActive(false, _time.Now);
+        var model = Model(name: "Cambiato", formatId: stored.Id, audience: "nuovo", guidelines: "nuove", avoidTopics: "nuovi");
+        typeof(ChannelFormViewModel).GetProperty(field)!.SetValue(model, new string('x', max + 1));
+
+        var result = await _controller.Edit(channel.Id, model, CancellationToken.None);
+
+        var shown = FormModel(result);
+        Assert.True(HasErrorOn(field));
+        Assert.Equal(channel.Id, shown.Id);
+        Assert.Equal("Cambiato", shown.Name); // i valori digitati non si perdono
+        Assert.Equal(stored.Id, shown.UnusableStoredFormat?.Id); // l'anomalia del formato resta segnalata
+        Assert.Equal("Canale", channel.Name); // il canale non è stato modificato
+        Assert.Equal(("adulti", "linee", "temi", (int?)stored.Id),
+            (channel.Audience, channel.Guidelines, channel.AvoidTopics, channel.DefaultFormatId));
     }
 
     // ---- Convenzioni ----

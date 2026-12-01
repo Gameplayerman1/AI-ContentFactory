@@ -12,7 +12,8 @@ public class ChannelsController : Controller
     private static readonly string[] FormFields =
     {
         nameof(Channel.Name), nameof(Channel.Platform), nameof(Channel.Niche),
-        nameof(Channel.Tone), nameof(Channel.Language), nameof(Channel.DefaultFormatId)
+        nameof(Channel.Tone), nameof(Channel.Language), nameof(Channel.Audience),
+        nameof(Channel.Guidelines), nameof(Channel.AvoidTopics), nameof(Channel.DefaultFormatId)
     };
 
     private readonly ChannelService _channels;
@@ -49,7 +50,7 @@ public class ChannelsController : Controller
         {
             var channel = await _channels.CreateAsync(
                 model.Name, model.Platform!.Value, model.Niche, model.Tone, model.Language,
-                model.DefaultFormatId, ct);
+                EditorialFrom(model), ct);
 
             TempData["Message"] = $"Canale \"{channel.Name}\" creato.";
             return RedirectToAction(nameof(Index));
@@ -78,6 +79,9 @@ public class ChannelsController : Controller
             Niche = channel.Niche,
             Tone = channel.Tone,
             Language = channel.Language,
+            Audience = channel.Audience,
+            Guidelines = channel.Guidelines,
+            AvoidTopics = channel.AvoidTopics,
             DefaultFormatId = channel.DefaultFormatId
         }, channel.DefaultFormatId, ct);
     }
@@ -96,7 +100,7 @@ public class ChannelsController : Controller
         try
         {
             var channel = await _channels.UpdateAsync(
-                id, model.Name, model.Niche, model.Tone, model.Language, model.DefaultFormatId, ct);
+                id, model.Name, model.Niche, model.Tone, model.Language, EditorialFrom(model), ct);
 
             TempData["Message"] = $"Canale \"{channel.Name}\" aggiornato.";
             return RedirectToAction(nameof(Index));
@@ -117,6 +121,10 @@ public class ChannelsController : Controller
         TempData["Message"] = $"Canale \"{channel.Name}\" {(channel.IsActive ? "attivato" : "disattivato")}.";
         return RedirectToAction(nameof(Index));
     }
+
+    // La form invia sempre i tre campi (precompilati in modifica): un campo vuoto significa "nessuna indicazione".
+    private static ChannelEditorialSettings EditorialFrom(ChannelFormViewModel model)
+        => new(model.Audience, model.Guidelines, model.AvoidTopics, model.DefaultFormatId);
 
     // Il formato già salvato è quello del canale nel database, non quello inviato dal form.
     private async Task<IActionResult> RedisplayEditAsync(int id, ChannelFormViewModel model, CancellationToken ct)

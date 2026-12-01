@@ -42,8 +42,9 @@
     </div>
 
     <div class="mb-3">
-        <label asp-for="Tone" class="form-label">Tono e linee guida (facoltativo)</label>
-        <textarea asp-for="Tone" class="form-control" rows="3"></textarea>
+        <label asp-for="Tone" class="form-label">Tono (facoltativo)</label>
+        <textarea asp-for="Tone" class="form-control" rows="3" maxlength="@Channel.ToneMaxLength"></textarea>
+        <div class="form-text">Lo stile con cui si parla (per esempio amichevole, ironico, serio). Max @Channel.ToneMaxLength caratteri.</div>
         <span asp-validation-for="Tone" class="text-danger"></span>
     </div>
 
@@ -51,6 +52,33 @@
         <label asp-for="Language" class="form-label">Lingua</label>
         <input asp-for="Language" class="form-control" />
         <span asp-validation-for="Language" class="text-danger"></span>
+    </div>
+
+    <h2 class="h5 mt-4">Contesto editoriale</h2>
+    <p class="text-muted small">
+        Indicazioni facoltative, uguali per tutti i contenuti del canale: l'AI le usa quando genera gli script.
+        Lasciate vuote, non vengono considerate.
+    </p>
+
+    <div class="mb-3">
+        <label asp-for="Audience" class="form-label">Pubblico (facoltativo)</label>
+        <textarea asp-for="Audience" class="form-control" rows="2" maxlength="@Channel.AudienceMaxLength"></textarea>
+        <div class="form-text">A chi si rivolgono i video: età, interessi, livello di conoscenza. Max @Channel.AudienceMaxLength caratteri.</div>
+        <span asp-validation-for="Audience" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Guidelines" class="form-label">Linee guida (facoltative)</label>
+        <textarea asp-for="Guidelines" class="form-control" rows="4" maxlength="@Channel.GuidelinesMaxLength"></textarea>
+        <div class="form-text">Indicazioni editoriali da rispettare nei contenuti generati. Max @Channel.GuidelinesMaxLength caratteri.</div>
+        <span asp-validation-for="Guidelines" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="AvoidTopics" class="form-label">Argomenti da evitare (facoltativi)</label>
+        <textarea asp-for="AvoidTopics" class="form-control" rows="3" maxlength="@Channel.AvoidTopicsMaxLength"></textarea>
+        <div class="form-text">Temi, termini o approcci da non trattare. Max @Channel.AvoidTopicsMaxLength caratteri.</div>
+        <span asp-validation-for="AvoidTopics" class="text-danger"></span>
     </div>
 
     @if (Model.UnusableStoredFormat is { } unusable)

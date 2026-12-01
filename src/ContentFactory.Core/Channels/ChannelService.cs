@@ -37,13 +37,33 @@ public class ChannelService
     /// <exception cref="ChannelValidationException">
     /// Dati non validi, nome duplicato, oppure formato (campo <c>DefaultFormatId</c>) inesistente o non attivo.
     /// </exception>
-    public async Task<Channel> CreateAsync(
+    public Task<Channel> CreateAsync(
         string? name,
         ChannelPlatform platform,
         string? niche,
         string? tone,
         string? language,
         int? defaultFormatId,
+        CancellationToken cancellationToken = default)
+        => CreateAsync(
+            name, platform, niche, tone, language,
+            new ChannelEditorialSettings(null, null, null, defaultFormatId), cancellationToken);
+
+    /// <summary>
+    /// Crea un canale con contesto editoriale e formato di generazione, in un unico salvataggio.
+    /// Pubblico, linee guida e argomenti da evitare vuoti o nulli diventano stringhe vuote.
+    /// </summary>
+    /// <exception cref="ChannelValidationException">
+    /// Dati non validi (anche del contesto editoriale), nome duplicato, oppure formato
+    /// (campo <c>DefaultFormatId</c>) inesistente o non attivo.
+    /// </exception>
+    public async Task<Channel> CreateAsync(
+        string? name,
+        ChannelPlatform platform,
+        string? niche,
+        string? tone,
+        string? language,
+        ChannelEditorialSettings editorial,
         CancellationToken cancellationToken = default)
     {
         ValidatePlatform(platform);
@@ -55,16 +75,12 @@ public class ChannelService
             throw ChannelValidationException.DuplicateName();
         }
 
-        await EnsureFormatSelectableAsync(defaultFormatId, currentFormatId: null, cancellationToken);
+        var (a, g, av) = ValidateEditorial(editorial.Audience, editorial.Guidelines, editorial.AvoidTopics);
+        await EnsureFormatSelectableAsync(editorial.DefaultFormatId, currentFormatId: null, cancellationToken);
 
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         var channel = new Channel(n, platform, ni, t, l, now);
-
-        if (defaultFormatId is not null)
-        {
-            channel.SetEditorialContext(
-                channel.Audience, channel.Guidelines, channel.AvoidTopics, defaultFormatId, now);
-        }
+        channel.SetEditorialContext(a, g, av, editorial.DefaultFormatId, now);
 
         await _store.AddAsync(channel, cancellationToken);
         return channel;
@@ -105,7 +121,7 @@ public class ChannelService
     /// Dati non validi, nome duplicato, oppure nuovo formato (campo <c>DefaultFormatId</c>) inesistente o non attivo.
     /// </exception>
     /// <exception cref="KeyNotFoundException">Canale inesistente.</exception>
-    public async Task<Channel> UpdateAsync(
+    public Task<Channel> UpdateAsync(
         int id,
         string? name,
         string? niche,
@@ -113,6 +129,40 @@ public class ChannelService
         string? language,
         int? defaultFormatId,
         CancellationToken cancellationToken = default)
+        => UpdateCoreAsync(id, name, niche, tone, language, editorial: null, defaultFormatId, cancellationToken);
+
+    /// <summary>
+    /// Aggiorna in un unico salvataggio i dati base, il contesto editoriale e il formato di generazione.
+    /// I valori sono quelli desiderati: pubblico, linee guida e argomenti da evitare nulli o vuoti
+    /// <b>svuotano</b> il campo (chi vuole lasciarli invariati deve ripassare i valori correnti
+    /// oppure usare l'overload senza contesto editoriale).
+    /// Un formato uguale a quello già salvato è sempre accettato, anche se disattivato nel frattempo.
+    /// </summary>
+    /// <exception cref="ChannelValidationException">
+    /// Dati non validi (anche del contesto editoriale), nome duplicato, oppure nuovo formato
+    /// (campo <c>DefaultFormatId</c>) inesistente o non attivo. In tal caso non viene modificato nulla.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">Canale inesistente.</exception>
+    public Task<Channel> UpdateAsync(
+        int id,
+        string? name,
+        string? niche,
+        string? tone,
+        string? language,
+        ChannelEditorialSettings editorial,
+        CancellationToken cancellationToken = default)
+        => UpdateCoreAsync(id, name, niche, tone, language, editorial, editorial.DefaultFormatId, cancellationToken);
+
+    // editorial == null: il contesto editoriale (pubblico, linee guida, argomenti) resta quello salvato.
+    private async Task<Channel> UpdateCoreAsync(
+        int id,
+        string? name,
+        string? niche,
+        string? tone,
+        string? language,
+        ChannelEditorialSettings? editorial,
+        int? defaultFormatId,
+        CancellationToken cancellationToken)
     {
         var channel = await GetExistingAsync(id, cancellationToken);
         var (n, ni, t, l) = Validate(name, niche, tone, language);
@@ -123,16 +173,26 @@ public class ChannelService
         }
 
         // Tutte le verifiche prima di modificare l'entità tracciata.
+        var (a, g, av) = editorial is { } e
+            ? ValidateEditorial(e.Audience, e.Guidelines, e.AvoidTopics)
+            : (channel.Audience, channel.Guidelines, channel.AvoidTopics);
+
         await EnsureFormatSelectableAsync(defaultFormatId, channel.DefaultFormatId, cancellationToken);
 
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         channel.Update(n, ni, t, l, now);
-        channel.SetEditorialContext(
-            channel.Audience, channel.Guidelines, channel.AvoidTopics, defaultFormatId, now);
+        channel.SetEditorialContext(a, g, av, defaultFormatId, now);
 
         await _store.UpdateAsync(channel, cancellationToken);
         return channel;
     }
+
+    private static (string Audience, string Guidelines, string AvoidTopics) ValidateEditorial(
+        string? audience, string? guidelines, string? avoidTopics)
+        => (
+            Optional(audience, nameof(Channel.Audience), "Il pubblico", Channel.AudienceMaxLength),
+            Optional(guidelines, nameof(Channel.Guidelines), "Le linee guida", Channel.GuidelinesMaxLength),
+            Optional(avoidTopics, nameof(Channel.AvoidTopics), "Gli argomenti da evitare", Channel.AvoidTopicsMaxLength));
 
     /// <summary>
     /// Un formato può essere scelto solo se esiste ed è attivo. Fa eccezione il formato già salvato sul canale,
@@ -262,9 +322,7 @@ public class ChannelService
     {
         var channel = await GetExistingAsync(id, cancellationToken);
 
-        var a = Optional(audience, nameof(Channel.Audience), "Il pubblico", Channel.AudienceMaxLength);
-        var g = Optional(guidelines, nameof(Channel.Guidelines), "Le linee guida", Channel.GuidelinesMaxLength);
-        var t = Optional(avoidTopics, nameof(Channel.AvoidTopics), "Gli argomenti da evitare", Channel.AvoidTopicsMaxLength);
+        var (a, g, t) = ValidateEditorial(audience, guidelines, avoidTopics);
 
         // 0 è riservato al formato di sistema (non persistito): non va memorizzato nel canale.
         if (defaultFormatId is <= 0)
