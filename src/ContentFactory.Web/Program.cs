@@ -56,6 +56,7 @@ builder.Services.AddHttpClient<ITextGenerator, OllamaTextGenerator>(client =>
 });
 
 builder.Services.AddScoped<ScriptGenerationService>();
+builder.Services.AddScoped<IdeaGenerationService>();
 
 // Pipeline / Jobs
 builder.Services.AddScoped<IJobStore, JobStore>();

@@ -1,0 +1,56 @@
+@model IdeaProposalReviewViewModel
+@{
+    var channel = Model.Channel!;
+    ViewData["Title"] = "Proposte di idee";
+}
+
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a asp-controller="Channels" asp-action="Index">Canali</a></li>
+        <li class="breadcrumb-item"><a asp-controller="Ideas" asp-action="Index" asp-route-channelId="@channel.Id">@channel.Name</a></li>
+        <li class="breadcrumb-item active" aria-current="page">Proposte</li>
+    </ol>
+</nav>
+
+<h1 class="h3 mb-3">Proposte di idee</h1>
+
+<div class="alert alert-info">
+    Queste idee <strong>non sono ancora salvate</strong>. Spunta quelle che vuoi tenere, modificale se serve,
+    poi premi “Salva selezionate”: verranno create in stato Nuova.
+    @if (Model.DiscardedCount > 0)
+    {
+        <div class="small mt-1">@Model.DiscardedCount @(Model.DiscardedCount == 1 ? "proposta è stata scartata" : "proposte sono state scartate") perché non valide o già presenti.</div>
+    }
+</div>
+
+<form method="post" asp-action="Save" asp-antiforgery="true"
+      onsubmit="var b = this.querySelector('button[type=submit]'); b.disabled = true; b.textContent = 'Salvataggio…';">
+    <input type="hidden" asp-for="ChannelId" />
+    <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+    @for (var i = 0; i < Model.Rows.Count; i++)
+    {
+        <div class="card mb-2">
+            <div class="card-body">
+                <div class="form-check mb-2">
+                    <input asp-for="Rows[i].Selected" class="form-check-input" />
+                    <label asp-for="Rows[i].Selected" class="form-check-label">Salva questa idea</label>
+                </div>
+                <div class="mb-2">
+                    <label asp-for="Rows[i].Title" class="form-label">Titolo</label>
+                    <input asp-for="Rows[i].Title" class="form-control" maxlength="@Idea.TitleMaxLength" />
+                    <span asp-validation-for="Rows[i].Title" class="text-danger"></span>
+                </div>
+                <div>
+                    <label asp-for="Rows[i].Description" class="form-label">Descrizione</label>
+                    <textarea asp-for="Rows[i].Description" class="form-control" rows="2" maxlength="@Idea.DescriptionMaxLength"></textarea>
+                    <span asp-validation-for="Rows[i].Description" class="text-danger"></span>
+                </div>
+            </div>
+        </div>
+    }
+
+    <button type="submit" class="btn btn-primary mt-2">Salva selezionate</button>
+    <a asp-action="Propose" asp-route-channelId="@channel.Id" class="btn btn-outline-secondary mt-2">Rigenera</a>
+    <a asp-controller="Ideas" asp-action="Index" asp-route-channelId="@channel.Id" class="btn btn-link mt-2">Annulla senza salvare</a>
+</form>

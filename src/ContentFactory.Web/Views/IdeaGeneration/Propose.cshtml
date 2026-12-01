@@ -1,0 +1,65 @@
+@model IdeaProposalRequestViewModel
+@{
+    var channel = Model.Channel!;
+    ViewData["Title"] = "Proponi idee con AI";
+
+    string Show(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
+}
+
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a asp-controller="Channels" asp-action="Index">Canali</a></li>
+        <li class="breadcrumb-item"><a asp-controller="Ideas" asp-action="Index" asp-route-channelId="@channel.Id">@channel.Name</a></li>
+        <li class="breadcrumb-item active" aria-current="page">Proponi idee con AI</li>
+    </ol>
+</nav>
+
+<h1 class="h3 mb-3">Proponi idee con AI</h1>
+
+@if (!channel.IsActive)
+{
+    <div class="alert alert-warning">Il canale è disattivato: non si possono creare nuove idee.</div>
+}
+
+<p class="text-muted">
+    L'AI propone idee in base al contesto editoriale del canale. Nessuna proposta viene salvata finché
+    non la selezioni nella pagina successiva.
+</p>
+
+<h2 class="h6">Contesto del canale usato dall'AI</h2>
+<dl class="row small" style="max-width: 40rem">
+    <dt class="col-sm-4">Nicchia</dt><dd class="col-sm-8">@Show(channel.Niche)</dd>
+    <dt class="col-sm-4">Piattaforma</dt><dd class="col-sm-8">@channel.Platform</dd>
+    <dt class="col-sm-4">Pubblico</dt><dd class="col-sm-8">@Show(channel.Audience)</dd>
+    <dt class="col-sm-4">Tono</dt><dd class="col-sm-8">@Show(channel.Tone)</dd>
+    <dt class="col-sm-4">Lingua</dt><dd class="col-sm-8">@Show(channel.Language)</dd>
+    <dt class="col-sm-4">Linee guida</dt><dd class="col-sm-8">@Show(channel.Guidelines)</dd>
+    <dt class="col-sm-4">Da evitare</dt><dd class="col-sm-8">@Show(channel.AvoidTopics)</dd>
+</dl>
+<p class="small">
+    <a asp-controller="Channels" asp-action="Edit" asp-route-id="@channel.Id">Modifica il contesto del canale</a>
+</p>
+
+<form method="post" asp-antiforgery="true" style="max-width: 40rem"
+      onsubmit="var b = this.querySelector('button[type=submit]'); b.disabled = true; b.textContent = 'Generazione in corso…';">
+    <input type="hidden" asp-for="ChannelId" />
+    <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+    <div class="mb-3" style="max-width: 12rem">
+        <label asp-for="Count" class="form-label">Numero di idee</label>
+        <input asp-for="Count" type="number" min="@IdeaGenerationService.MinCount" max="@IdeaGenerationService.MaxCount" class="form-control" />
+        <div class="form-text">Da @IdeaGenerationService.MinCount a @IdeaGenerationService.MaxCount.</div>
+        <span asp-validation-for="Count" class="text-danger"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Hint" class="form-label">Indicazioni aggiuntive (facoltative)</label>
+        <textarea asp-for="Hint" class="form-control" rows="3" maxlength="@IdeaGenerationService.HintMaxLength"></textarea>
+        <div class="form-text">Per esempio un tema o un taglio da privilegiare. Max @IdeaGenerationService.HintMaxLength caratteri.</div>
+        <span asp-validation-for="Hint" class="text-danger"></span>
+    </div>
+
+    <button type="submit" class="btn btn-primary" disabled="@(!channel.IsActive)">Genera proposte</button>
+    <a asp-controller="Ideas" asp-action="Index" asp-route-channelId="@channel.Id" class="btn btn-link">Annulla</a>
+    <div class="form-text mt-2">La generazione può richiedere da alcuni secondi a qualche minuto: non chiudere la pagina.</div>
+</form>

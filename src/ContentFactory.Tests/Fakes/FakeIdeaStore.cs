@@ -10,6 +10,14 @@ public sealed class FakeIdeaStore : IIdeaStore
     /// <summary>Numero di chiamate a <see cref="UpdateAsync"/>.</summary>
     public int UpdateCalls { get; private set; }
 
+    /// <summary>Numero di chiamate a <see cref="AddAsync"/>.</summary>
+    public int AddCalls { get; private set; }
+
+    /// <summary>Numero di chiamate a <see cref="AddRangeAsync"/>.</summary>
+    public int AddRangeCalls { get; private set; }
+
+    public int Count => _ideas.Count;
+
     public Task<Idea?> GetByIdAsync(int id, CancellationToken cancellationToken = default)
         => Task.FromResult(_ideas.FirstOrDefault(i => i.Id == id));
 
@@ -23,8 +31,21 @@ public sealed class FakeIdeaStore : IIdeaStore
 
     public Task AddAsync(Idea idea, CancellationToken cancellationToken = default)
     {
+        AddCalls++;
         typeof(Idea).GetProperty(nameof(Idea.Id))!.SetValue(idea, _nextId++);
         _ideas.Add(idea);
+        return Task.CompletedTask;
+    }
+
+    public Task AddRangeAsync(IReadOnlyList<Idea> ideas, CancellationToken cancellationToken = default)
+    {
+        AddRangeCalls++;
+        foreach (var idea in ideas)
+        {
+            typeof(Idea).GetProperty(nameof(Idea.Id))!.SetValue(idea, _nextId++);
+            _ideas.Add(idea);
+        }
+
         return Task.CompletedTask;
     }
 

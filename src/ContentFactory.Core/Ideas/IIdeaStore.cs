@@ -9,6 +9,9 @@ public interface IIdeaStore
 
     Task AddAsync(Idea idea, CancellationToken cancellationToken = default);
 
+    /// <summary>Salva tutte le idee in un'unica operazione: o vengono salvate tutte o nessuna.</summary>
+    Task AddRangeAsync(IReadOnlyList<Idea> ideas, CancellationToken cancellationToken = default);
+
     /// <remarks>
     /// Presuppone che l'idea sia già tracciata (caricata tramite <see cref="GetByIdAsync"/>).
     /// </remarks>

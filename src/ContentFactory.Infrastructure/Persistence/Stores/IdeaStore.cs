@@ -30,6 +30,27 @@ public class IdeaStore : IIdeaStore
         await _db.SaveChangesAsync(cancellationToken);
     }
 
+    // Un solo SaveChanges: EF lo esegue in un'unica transazione.
+    public async Task AddRangeAsync(IReadOnlyList<Idea> ideas, CancellationToken cancellationToken = default)
+    {
+        _db.Ideas.AddRange(ideas);
+
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch
+        {
+            // Evita di lasciare nel contesto entità non salvabili.
+            foreach (var idea in ideas)
+            {
+                _db.Entry(idea).State = EntityState.Detached;
+            }
+
+            throw;
+        }
+    }
+
     /// <remarks>
     /// Presuppone che <paramref name="idea"/> sia già tracciata dal DbContext
     /// (caricata tramite <see cref="GetByIdAsync"/>): vengono salvate le sole modifiche rilevate.

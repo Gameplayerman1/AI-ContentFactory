@@ -12,7 +12,17 @@
 
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h1 class="h3 m-0">Idee di @Model.Channel.Name</h1>
-    <a asp-action="Create" asp-route-channelId="@Model.Channel.Id" class="btn btn-primary">Nuova idea</a>
+    <div>
+        @if (Model.Channel.IsActive)
+        {
+            <a asp-controller="IdeaGeneration" asp-action="Propose" asp-route-channelId="@Model.Channel.Id" class="btn btn-outline-primary">Proponi idee con AI</a>
+        }
+        else
+        {
+            <span class="btn btn-outline-primary disabled" aria-disabled="true">Proponi idee con AI</span>
+        }
+        <a asp-action="Create" asp-route-channelId="@Model.Channel.Id" class="btn btn-primary">Nuova idea</a>
+    </div>
 </div>
 
 @if (!Model.Channel.IsActive)
