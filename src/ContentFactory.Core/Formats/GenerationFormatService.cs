@@ -143,10 +143,26 @@ public class GenerationFormatService
                 $"La durata totale massima deve essere almeno {minimumTotal} secondi ({minScenes} scene da {minSceneSeconds} s).");
         }
 
+        // Tetto massimo raggiungibile: tutte le scene possibili alla durata massima.
+        var maximumTotal = Script.MaxScenes * Scene.MaxDurationSeconds;
+        if (maxTotalSeconds > maximumTotal)
+        {
+            throw new GenerationFormatValidationException(
+                nameof(GenerationFormat.MaxTotalSeconds),
+                $"La durata totale massima non può superare {maximumTotal} secondi.");
+        }
+
         if (hookTargetSeconds < 0)
         {
             throw new GenerationFormatValidationException(
                 nameof(GenerationFormat.HookTargetSeconds), "L'obiettivo dell'hook non può essere negativo.");
+        }
+
+        if (hookTargetSeconds > maxTotalSeconds)
+        {
+            throw new GenerationFormatValidationException(
+                nameof(GenerationFormat.HookTargetSeconds),
+                $"L'obiettivo dell'hook non può superare la durata totale massima ({maxTotalSeconds} secondi).");
         }
 
         return (trimmedName, trimmedInstructions);

@@ -17,6 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ContentFactory.Core\ContentFactory.Core.csproj" />
     <ProjectReference Include="..\ContentFactory.Infrastructure\ContentFactory.Infrastructure.csproj" />
+    <ProjectReference Include="..\ContentFactory.Web\ContentFactory.Web.csproj" />
   </ItemGroup>
 
   <ItemGroup>

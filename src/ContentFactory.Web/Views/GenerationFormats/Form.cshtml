@@ -1,0 +1,71 @@
+@model GenerationFormatFormViewModel
+@{
+    var isNew = Model.Id == 0;
+    ViewData["Title"] = isNew ? "Nuovo formato" : "Modifica formato";
+}
+
+<h1 class="h3 mb-3">@ViewData["Title"]</h1>
+
+<form method="post" asp-antiforgery="true" style="max-width: 40rem">
+    <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+    <div class="mb-3">
+        <label asp-for="Name" class="form-label">Nome</label>
+        <input asp-for="Name" class="form-control" maxlength="@GenerationFormat.NameMaxLength" />
+        <div class="form-text">Deve essere unico (senza distinzione tra maiuscole e minuscole).</div>
+        <span asp-validation-for="Name" class="text-danger"></span>
+    </div>
+
+    <div class="row">
+        <div class="col-sm-6 mb-3">
+            <label asp-for="MinScenes" class="form-label">Scene: minimo</label>
+            <input asp-for="MinScenes" type="number" class="form-control" />
+            <span asp-validation-for="MinScenes" class="text-danger"></span>
+        </div>
+        <div class="col-sm-6 mb-3">
+            <label asp-for="MaxScenes" class="form-label">Scene: massimo</label>
+            <input asp-for="MaxScenes" type="number" class="form-control" />
+            <div class="form-text">Al massimo @Script.MaxScenes.</div>
+            <span asp-validation-for="MaxScenes" class="text-danger"></span>
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-sm-6 mb-3">
+            <label asp-for="MinSceneSeconds" class="form-label">Durata scena: minimo (s)</label>
+            <input asp-for="MinSceneSeconds" type="number" class="form-control" />
+            <span asp-validation-for="MinSceneSeconds" class="text-danger"></span>
+        </div>
+        <div class="col-sm-6 mb-3">
+            <label asp-for="MaxSceneSeconds" class="form-label">Durata scena: massimo (s)</label>
+            <input asp-for="MaxSceneSeconds" type="number" class="form-control" />
+            <div class="form-text">Tra @Scene.MinDurationSeconds e @Scene.MaxDurationSeconds secondi.</div>
+            <span asp-validation-for="MaxSceneSeconds" class="text-danger"></span>
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-sm-6 mb-3">
+            <label asp-for="MaxTotalSeconds" class="form-label">Durata totale massima (s)</label>
+            <input asp-for="MaxTotalSeconds" type="number" class="form-control" />
+            <div class="form-text">Almeno minimo scene × durata minima, al massimo @(Script.MaxScenes * Scene.MaxDurationSeconds).</div>
+            <span asp-validation-for="MaxTotalSeconds" class="text-danger"></span>
+        </div>
+        <div class="col-sm-6 mb-3">
+            <label asp-for="HookTargetSeconds" class="form-label">Obiettivo dell'hook (s)</label>
+            <input asp-for="HookTargetSeconds" type="number" class="form-control" />
+            <div class="form-text">Indicativo per il modello, non verificato. 0 = nessuna indicazione. Non oltre la durata totale.</div>
+            <span asp-validation-for="HookTargetSeconds" class="text-danger"></span>
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Instructions" class="form-label">Istruzioni aggiuntive (facoltative)</label>
+        <textarea asp-for="Instructions" class="form-control" rows="4" maxlength="@GenerationFormat.InstructionsMaxLength"></textarea>
+        <div class="form-text">Aggiunte ai vincoli del prompt di generazione (max @GenerationFormat.InstructionsMaxLength caratteri).</div>
+        <span asp-validation-for="Instructions" class="text-danger"></span>
+    </div>
+
+    <button type="submit" class="btn btn-primary">Salva</button>
+    <a asp-action="Index" class="btn btn-link">Annulla</a>
+</form>

@@ -205,6 +205,47 @@ public class GenerationFormatServiceTests
         Assert.Equal(nameof(GenerationFormat.HookTargetSeconds), ex.Field);
     }
 
+    [Fact]
+    public async Task Create_TotalAboveReachableMaximum_Throws()
+    {
+        var ex = await Assert.ThrowsAsync<GenerationFormatValidationException>(
+            () => _service.CreateAsync(
+                "Nome", 5, 8, 3, 10, Script.MaxScenes * Scene.MaxDurationSeconds + 1, 3, null));
+
+        Assert.Equal(nameof(GenerationFormat.MaxTotalSeconds), ex.Field);
+        Assert.Equal(0, _store.Count);
+    }
+
+    [Fact]
+    public async Task Create_HookTargetAboveTotal_Throws()
+    {
+        var ex = await Assert.ThrowsAsync<GenerationFormatValidationException>(
+            () => _service.CreateAsync("Nome", 5, 8, 3, 10, 60, 61, null));
+
+        Assert.Equal(nameof(GenerationFormat.HookTargetSeconds), ex.Field);
+        Assert.Equal(0, _store.Count);
+    }
+
+    [Fact]
+    public async Task Create_HookTargetEqualToTotal_Succeeds()
+    {
+        var f = await _service.CreateAsync("Nome", 5, 8, 3, 10, 60, 60, null);
+
+        Assert.Equal(60, f.HookTargetSeconds);
+    }
+
+    [Fact]
+    public async Task Update_HookTargetAboveTotal_ThrowsAndDoesNotChange()
+    {
+        var f = await CreateValid();
+
+        var ex = await Assert.ThrowsAsync<GenerationFormatValidationException>(
+            () => _service.UpdateAsync(f.Id, "Short", 5, 8, 3, 10, 60, 100, null));
+
+        Assert.Equal(nameof(GenerationFormat.HookTargetSeconds), ex.Field);
+        Assert.Equal(3, f.HookTargetSeconds);
+    }
+
     // ---- Get / List ----
 
     [Fact]

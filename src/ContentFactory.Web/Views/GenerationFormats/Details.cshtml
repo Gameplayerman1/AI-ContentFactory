@@ -1,0 +1,57 @@
+@model GenerationFormat
+@{
+    ViewData["Title"] = Model.Name;
+}
+
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a asp-action="Index">Formati di generazione</a></li>
+        <li class="breadcrumb-item active" aria-current="page">@Model.Name</li>
+    </ol>
+</nav>
+
+<div class="d-flex justify-content-between align-items-start mb-3">
+    <div>
+        <h1 class="h3 mb-1">@Model.Name</h1>
+        <span class="badge @(Model.IsActive ? "text-bg-success" : "text-bg-secondary")">
+            @(Model.IsActive ? "Attivo" : "Disattivato")
+        </span>
+    </div>
+    <div class="text-end">
+        <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-sm btn-outline-secondary">Modifica</a>
+        <form asp-action="SetActive" asp-route-id="@Model.Id" method="post" class="d-inline">
+            <input type="hidden" name="isActive" value="@(!Model.IsActive)" />
+            <button type="submit" class="btn btn-sm btn-outline-secondary">@(Model.IsActive ? "Disattiva" : "Attiva")</button>
+        </form>
+    </div>
+</div>
+
+@if (!Model.IsActive)
+{
+    <div class="alert alert-warning">
+        Formato disattivato: i canali che lo usano non possono accodare né generare script finché non viene riattivato.
+    </div>
+}
+
+<dl class="row" style="max-width: 40rem">
+    <dt class="col-sm-5">Numero di scene</dt>
+    <dd class="col-sm-7">da @Model.MinScenes a @Model.MaxScenes</dd>
+
+    <dt class="col-sm-5">Durata di ogni scena</dt>
+    <dd class="col-sm-7">da @Model.MinSceneSeconds a @Model.MaxSceneSeconds secondi</dd>
+
+    <dt class="col-sm-5">Durata totale massima</dt>
+    <dd class="col-sm-7">@Model.MaxTotalSeconds secondi</dd>
+
+    <dt class="col-sm-5">Obiettivo dell'hook</dt>
+    <dd class="col-sm-7">@(Model.HookTargetSeconds > 0 ? $"{Model.HookTargetSeconds} secondi" : "nessuna indicazione")</dd>
+
+    <dt class="col-sm-5">Istruzioni aggiuntive</dt>
+    <dd class="col-sm-7">@(string.IsNullOrWhiteSpace(Model.Instructions) ? "—" : Model.Instructions)</dd>
+
+    <dt class="col-sm-5">Creato il (UTC)</dt>
+    <dd class="col-sm-7">@Model.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm")</dd>
+
+    <dt class="col-sm-5">Aggiornato il (UTC)</dt>
+    <dd class="col-sm-7">@Model.UpdatedAtUtc.ToString("yyyy-MM-dd HH:mm")</dd>
+</dl>

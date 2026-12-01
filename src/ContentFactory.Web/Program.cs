@@ -66,8 +66,9 @@ builder.Services.AddHostedService<JobRunnerService>();
 builder.Services.AddScoped<IVisualProfileStore, VisualProfileStore>();
 builder.Services.AddScoped<VisualProfileService>();
 
-// Generation formats (il service sarà registrato insieme alla UI)
+// Generation formats
 builder.Services.AddScoped<IGenerationFormatStore, GenerationFormatStore>();
+builder.Services.AddScoped<GenerationFormatService>();
 
 // Video (Piper + FFmpeg)
 var videoOptions = builder.Configuration.GetSection("Video").Get<VideoOptions>() ?? new VideoOptions();
