@@ -306,13 +306,4 @@ public class GenerationFormatsControllerTests
             n.Contains("Delete", StringComparison.OrdinalIgnoreCase)
             || n.Contains("Remove", StringComparison.OrdinalIgnoreCase));
     }
-
-    private sealed class InMemoryTempDataProvider : ITempDataProvider
-    {
-        public IDictionary<string, object> LoadTempData(HttpContext context) => new Dictionary<string, object>();
-
-        public void SaveTempData(HttpContext context, IDictionary<string, object> values)
-        {
-        }
-    }
 }

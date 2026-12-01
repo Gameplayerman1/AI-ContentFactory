@@ -12,7 +12,7 @@ public class ChannelEditorialContextTests
 
     public ChannelEditorialContextTests()
     {
-        _service = new ChannelService(_store, _time);
+        _service = new ChannelService(_store, new FakeGenerationFormatStore(), _time);
         _channel = _store.AddChannel("Canale");
     }
 

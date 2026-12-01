@@ -7,6 +7,14 @@ public sealed class FakeChannelStore : IChannelStore
     private readonly List<Channel> _channels = new();
     private int _nextId = 1;
 
+    /// <summary>Numero di chiamate a <see cref="AddAsync"/>.</summary>
+    public int AddCalls { get; private set; }
+
+    /// <summary>Numero di chiamate a <see cref="UpdateAsync"/>.</summary>
+    public int UpdateCalls { get; private set; }
+
+    public int Count => _channels.Count;
+
     /// <summary>Crea e registra un canale di test.</summary>
     public Channel AddChannel(
         string name = "Canale", ChannelPlatform platform = ChannelPlatform.YouTube, bool isActive = true)
@@ -38,11 +46,15 @@ public sealed class FakeChannelStore : IChannelStore
 
     public Task AddAsync(Channel channel, CancellationToken cancellationToken = default)
     {
+        AddCalls++;
         typeof(Channel).GetProperty(nameof(Channel.Id))!.SetValue(channel, _nextId++);
         _channels.Add(channel);
         return Task.CompletedTask;
     }
 
     public Task UpdateAsync(Channel channel, CancellationToken cancellationToken = default)
-        => Task.CompletedTask;
+    {
+        UpdateCalls++;
+        return Task.CompletedTask;
+    }
 }

@@ -53,6 +53,41 @@
         <span asp-validation-for="Language" class="text-danger"></span>
     </div>
 
+    @if (Model.UnusableStoredFormat is { } unusable)
+    {
+        <div class="alert alert-warning">
+            Il formato di generazione di questo canale, <strong>@unusable.Label</strong>, non è utilizzabile:
+            finché non lo cambi o lo riattivi, il canale non può accodare né generare script.
+            Il riferimento resta salvato se non lo modifichi.
+            <a asp-controller="GenerationFormats" asp-action="Details" asp-route-id="@unusable.Id" class="alert-link">Apri il formato</a>
+        </div>
+    }
+
+    <div class="mb-3" style="max-width: 20rem">
+        <label asp-for="DefaultFormatId" class="form-label">Formato di generazione (facoltativo)</label>
+        <select asp-for="DefaultFormatId" class="form-select">
+            <option value="">Formato di sistema (predefinito)</option>
+            @foreach (var option in Model.FormatOptions)
+            {
+                <option value="@option.Id">@option.Label</option>
+            }
+            @if (Model.UnusableStoredFormat is { } stored)
+            {
+                @* Non disabled: un campo disabilitato non viene inviato e cancellerebbe il riferimento. *@
+                <option value="@stored.Id">@stored.Label</option>
+            }
+        </select>
+        @{
+            var system = GenerationFormat.Default;
+        }
+        <div class="form-text">
+            Senza formato si usa quello di sistema: @system.MinScenes–@system.MaxScenes scene,
+            @system.MinSceneSeconds–@system.MaxSceneSeconds s per scena, al massimo @system.MaxTotalSeconds s in totale.
+            Si possono scegliere solo formati attivi.
+        </div>
+        <span asp-validation-for="DefaultFormatId" class="text-danger"></span>
+    </div>
+
     <button type="submit" class="btn btn-primary">Salva</button>
     <a asp-action="Index" class="btn btn-link">Annulla</a>
 </form>

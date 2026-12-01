@@ -1,13 +1,17 @@
-﻿namespace ContentFactory.Core.Channels;
+﻿using ContentFactory.Core.Formats;
+
+namespace ContentFactory.Core.Channels;
 
 public class ChannelService
 {
     private readonly IChannelStore _store;
+    private readonly IGenerationFormatStore _formatStore;
     private readonly TimeProvider _timeProvider;
 
-    public ChannelService(IChannelStore store, TimeProvider timeProvider)
+    public ChannelService(IChannelStore store, IGenerationFormatStore formatStore, TimeProvider timeProvider)
     {
         _store = store;
+        _formatStore = formatStore;
         _timeProvider = timeProvider;
     }
 
@@ -20,12 +24,26 @@ public class ChannelService
         CancellationToken cancellationToken = default)
         => _store.GetByIdAsync(id, cancellationToken);
 
+    public Task<Channel> CreateAsync(
+        string? name,
+        ChannelPlatform platform,
+        string? niche,
+        string? tone,
+        string? language,
+        CancellationToken cancellationToken = default)
+        => CreateAsync(name, platform, niche, tone, language, null, cancellationToken);
+
+    /// <summary>Crea un canale con, facoltativamente, il formato di generazione predefinito (null = formato di sistema).</summary>
+    /// <exception cref="ChannelValidationException">
+    /// Dati non validi, nome duplicato, oppure formato (campo <c>DefaultFormatId</c>) inesistente o non attivo.
+    /// </exception>
     public async Task<Channel> CreateAsync(
         string? name,
         ChannelPlatform platform,
         string? niche,
         string? tone,
         string? language,
+        int? defaultFormatId,
         CancellationToken cancellationToken = default)
     {
         ValidatePlatform(platform);
@@ -37,14 +55,22 @@ public class ChannelService
             throw ChannelValidationException.DuplicateName();
         }
 
-        var channel = new Channel(
-            n, platform, ni, t, l,
-            _timeProvider.GetUtcNow().UtcDateTime);
+        await EnsureFormatSelectableAsync(defaultFormatId, currentFormatId: null, cancellationToken);
+
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var channel = new Channel(n, platform, ni, t, l, now);
+
+        if (defaultFormatId is not null)
+        {
+            channel.SetEditorialContext(
+                channel.Audience, channel.Guidelines, channel.AvoidTopics, defaultFormatId, now);
+        }
 
         await _store.AddAsync(channel, cancellationToken);
         return channel;
     }
 
+    /// <summary>Aggiorna i dati base del canale; il contesto editoriale e il formato restano invariati.</summary>
     public async Task<Channel> UpdateAsync(
         int id,
         string? name,
@@ -67,6 +93,84 @@ public class ChannelService
 
         await _store.UpdateAsync(channel, cancellationToken);
         return channel;
+    }
+
+    /// <summary>
+    /// Aggiorna i dati base e il formato di generazione predefinito in un unico salvataggio
+    /// (null = nessun formato, quindi formato di sistema). Il contesto editoriale resta invariato.
+    /// Un formato uguale a quello già salvato è sempre accettato, anche se nel frattempo è stato disattivato:
+    /// il riferimento non viene perso né sostituito.
+    /// </summary>
+    /// <exception cref="ChannelValidationException">
+    /// Dati non validi, nome duplicato, oppure nuovo formato (campo <c>DefaultFormatId</c>) inesistente o non attivo.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">Canale inesistente.</exception>
+    public async Task<Channel> UpdateAsync(
+        int id,
+        string? name,
+        string? niche,
+        string? tone,
+        string? language,
+        int? defaultFormatId,
+        CancellationToken cancellationToken = default)
+    {
+        var channel = await GetExistingAsync(id, cancellationToken);
+        var (n, ni, t, l) = Validate(name, niche, tone, language);
+
+        if (await _store.NameExistsAsync(channel.Platform, n, id, cancellationToken))
+        {
+            throw ChannelValidationException.DuplicateName();
+        }
+
+        // Tutte le verifiche prima di modificare l'entità tracciata.
+        await EnsureFormatSelectableAsync(defaultFormatId, channel.DefaultFormatId, cancellationToken);
+
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        channel.Update(n, ni, t, l, now);
+        channel.SetEditorialContext(
+            channel.Audience, channel.Guidelines, channel.AvoidTopics, defaultFormatId, now);
+
+        await _store.UpdateAsync(channel, cancellationToken);
+        return channel;
+    }
+
+    /// <summary>
+    /// Un formato può essere scelto solo se esiste ed è attivo. Fa eccezione il formato già salvato sul canale,
+    /// che resta valido anche se disattivato (così non si perde il riferimento).
+    /// </summary>
+    private async Task EnsureFormatSelectableAsync(
+        int? formatId, int? currentFormatId, CancellationToken cancellationToken)
+    {
+        if (formatId is not { } id)
+        {
+            return;
+        }
+
+        // 0 è riservato al formato di sistema (non persistito).
+        if (id <= 0)
+        {
+            throw new ChannelValidationException(
+                nameof(Channel.DefaultFormatId), "Il formato di generazione non è valido.");
+        }
+
+        if (id == currentFormatId)
+        {
+            return;
+        }
+
+        var format = await _formatStore.GetByIdAsync(id, cancellationToken);
+        if (format is null)
+        {
+            throw new ChannelValidationException(
+                nameof(Channel.DefaultFormatId), "Il formato di generazione selezionato non esiste.");
+        }
+
+        if (!format.IsActive)
+        {
+            throw new ChannelValidationException(
+                nameof(Channel.DefaultFormatId),
+                $"Il formato di generazione \"{format.Name}\" non è attivo: scegline un altro.");
+        }
     }
 
     public async Task<Channel> SetActiveAsync(

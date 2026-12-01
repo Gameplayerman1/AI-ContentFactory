@@ -1,4 +1,5 @@
 ﻿using ContentFactory.Core.Channels;
+using ContentFactory.Core.Formats;
 using ContentFactory.Web.Helpers;
 using ContentFactory.Web.ViewModels;
 using Microsoft.AspNetCore.Mvc;
@@ -11,22 +12,24 @@ public class ChannelsController : Controller
     private static readonly string[] FormFields =
     {
         nameof(Channel.Name), nameof(Channel.Platform), nameof(Channel.Niche),
-        nameof(Channel.Tone), nameof(Channel.Language)
+        nameof(Channel.Tone), nameof(Channel.Language), nameof(Channel.DefaultFormatId)
     };
 
     private readonly ChannelService _channels;
+    private readonly GenerationFormatService _formats;
 
-    public ChannelsController(ChannelService channels)
+    public ChannelsController(ChannelService channels, GenerationFormatService formats)
     {
         _channels = channels;
+        _formats = formats;
     }
 
     public async Task<IActionResult> Index(CancellationToken ct)
         => View(await _channels.ListAsync(ct));
 
     [HttpGet]
-    public IActionResult Create()
-        => View("Form", new ChannelFormViewModel { Language = "it" });
+    public async Task<IActionResult> Create(CancellationToken ct)
+        => await FormViewAsync(new ChannelFormViewModel { Language = "it" }, storedFormatId: null, ct);
 
     [HttpPost]
     [ValidateAntiForgeryToken]
@@ -39,13 +42,14 @@ public class ChannelsController : Controller
 
         if (!ModelState.IsValid)
         {
-            return View("Form", model);
+            return await FormViewAsync(model, storedFormatId: null, ct);
         }
 
         try
         {
             var channel = await _channels.CreateAsync(
-                model.Name, model.Platform!.Value, model.Niche, model.Tone, model.Language, ct);
+                model.Name, model.Platform!.Value, model.Niche, model.Tone, model.Language,
+                model.DefaultFormatId, ct);
 
             TempData["Message"] = $"Canale \"{channel.Name}\" creato.";
             return RedirectToAction(nameof(Index));
@@ -53,7 +57,7 @@ public class ChannelsController : Controller
         catch (ChannelValidationException ex)
         {
             ModelState.AddDomainError(ex.Field, ex.Message, FormFields);
-            return View("Form", model);
+            return await FormViewAsync(model, storedFormatId: null, ct);
         }
     }
 
@@ -66,15 +70,16 @@ public class ChannelsController : Controller
             return NotFound();
         }
 
-        return View("Form", new ChannelFormViewModel
+        return await FormViewAsync(new ChannelFormViewModel
         {
             Id = channel.Id,
             Name = channel.Name,
             Platform = channel.Platform,
             Niche = channel.Niche,
             Tone = channel.Tone,
-            Language = channel.Language
-        });
+            Language = channel.Language,
+            DefaultFormatId = channel.DefaultFormatId
+        }, channel.DefaultFormatId, ct);
     }
 
     [HttpPost]
@@ -85,12 +90,13 @@ public class ChannelsController : Controller
 
         if (!ModelState.IsValid)
         {
-            return View("Form", model);
+            return await RedisplayEditAsync(id, model, ct);
         }
 
         try
         {
-            var channel = await _channels.UpdateAsync(id, model.Name, model.Niche, model.Tone, model.Language, ct);
+            var channel = await _channels.UpdateAsync(
+                id, model.Name, model.Niche, model.Tone, model.Language, model.DefaultFormatId, ct);
 
             TempData["Message"] = $"Canale \"{channel.Name}\" aggiornato.";
             return RedirectToAction(nameof(Index));
@@ -98,7 +104,7 @@ public class ChannelsController : Controller
         catch (ChannelValidationException ex)
         {
             ModelState.AddDomainError(ex.Field, ex.Message, FormFields);
-            return View("Form", model);
+            return await RedisplayEditAsync(id, model, ct);
         }
     }
 
@@ -110,5 +116,44 @@ public class ChannelsController : Controller
 
         TempData["Message"] = $"Canale \"{channel.Name}\" {(channel.IsActive ? "attivato" : "disattivato")}.";
         return RedirectToAction(nameof(Index));
+    }
+
+    // Il formato già salvato è quello del canale nel database, non quello inviato dal form.
+    private async Task<IActionResult> RedisplayEditAsync(int id, ChannelFormViewModel model, CancellationToken ct)
+    {
+        var stored = await _channels.GetAsync(id, ct);
+        if (stored is null)
+        {
+            return NotFound();
+        }
+
+        return await FormViewAsync(model, stored.DefaultFormatId, ct);
+    }
+
+    /// <summary>
+    /// Prepara la form con i soli formati attivi. Se il formato già salvato sul canale non è più utilizzabile
+    /// lo aggiunge come voce selezionabile e segnalata, senza sostituirlo.
+    /// </summary>
+    private async Task<IActionResult> FormViewAsync(
+        ChannelFormViewModel model, int? storedFormatId, CancellationToken ct)
+    {
+        var all = await _formats.ListAsync(ct);
+
+        model.FormatOptions = all
+            .Where(f => f.IsActive)
+            .Select(f => new FormatOption(f.Id, f.Name))
+            .ToList();
+
+        model.UnusableStoredFormat = null;
+
+        if (storedFormatId is { } id && model.FormatOptions.All(o => o.Id != id))
+        {
+            var stored = all.FirstOrDefault(f => f.Id == id);
+            model.UnusableStoredFormat = stored is null
+                ? new FormatOption(id, $"Formato {id} (non trovato)")
+                : new FormatOption(id, $"{stored.Name} (disattivato)");
+        }
+
+        return View("Form", model);
     }
 }

@@ -24,7 +24,7 @@ public class ScriptGenerationServiceTests
         _service = new ScriptGenerationService(
             _generator,
             new IdeaService(_ideas, _channels, _time),
-            new ChannelService(_channels, _time),
+            new ChannelService(_channels, _formats, _time),
             new ScriptService(_scripts, _ideas, _time),
             _formats);
 
