@@ -19,7 +19,8 @@ public class OllamaTextGenerator : ITextGenerator, IModelUnloader
     }
 
     public async Task<string> GenerateJsonAsync(
-        string systemPrompt, string userPrompt, string jsonSchema, CancellationToken cancellationToken = default)
+        string systemPrompt, string userPrompt, string jsonSchema, CancellationToken cancellationToken = default,
+        TextGenerationOptions? options = null)
     {
         var body = new JsonObject
         {
@@ -33,6 +34,12 @@ public class OllamaTextGenerator : ITextGenerator, IModelUnloader
             // Output vincolato allo schema JSON.
             ["format"] = JsonNode.Parse(jsonSchema)
         };
+
+        // Solo i parametri esplicitamente richiesti: senza opzioni il corpo resta quello di sempre.
+        if (BuildOptions(options) is { } ollamaOptions)
+        {
+            body["options"] = ollamaOptions;
+        }
 
         try
         {
@@ -94,6 +101,32 @@ public class OllamaTextGenerator : ITextGenerator, IModelUnloader
             throw new TextGenerationException(
                 $"Timeout: Ollama non ha risposto entro {_options.TimeoutSeconds} secondi allo scaricamento del modello.", ex);
         }
+    }
+
+    private static JsonObject? BuildOptions(TextGenerationOptions? options)
+    {
+        if (options is null)
+        {
+            return null;
+        }
+
+        var result = new JsonObject();
+        if (options.NumCtx is { } numCtx)
+        {
+            result["num_ctx"] = numCtx;
+        }
+
+        if (options.Temperature is { } temperature)
+        {
+            result["temperature"] = temperature;
+        }
+
+        if (options.Seed is { } seed)
+        {
+            result["seed"] = seed;
+        }
+
+        return result.Count > 0 ? result : null;
     }
 
     private static string ExtractContent(string responseBody)

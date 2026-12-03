@@ -228,10 +228,18 @@ public class JobRunnerService : BackgroundService
                           ?? throw new ImageGenerationException(
                               $"Traduzione mancante per la scena {scene.Order}.");
 
-            // Prompt composto dai campi strutturati della scena (personaggi presenti, azioni e ambiente, colori,
-            // luce) e dallo snapshot del profilo visivo dello script (stile e tecnica; palette e luce solo come predefiniti).
+            // Prompt composto dai campi strutturati della scena (composizione, soggetti con azione, ambiente, colori,
+            // luce, esclusioni) e dallo snapshot del profilo visivo dello script (stile e tecnica; palette e luce
+            // solo come predefiniti).
             var prompt = ImagePromptBuilder.Build(
                 content, script.Visual, options.StylePromptSuffix, options.NegativePrompt);
+
+            if (prompt.EstimatedSceneTokens > ImagePromptBuilder.SceneTokenBudget)
+            {
+                _logger.LogWarning(
+                    "Job {JobId}: la scena {Order} supera il budget indicativo di token (stimati {Tokens}, budget {Budget}); nessun contenuto è stato scartato.",
+                    job.Id, scene.Order, prompt.EstimatedSceneTokens, ImagePromptBuilder.SceneTokenBudget);
+            }
 
             var seed = (long)script.Id * 1000 + scene.Order;
             await generator.GenerateAsync(prompt.Positive, prompt.Negative, seed, imagePath, ct);
@@ -240,7 +248,8 @@ public class JobRunnerService : BackgroundService
             // descrizione originale; quella inglese è registrata per audit.
             await metadata.SaveAsync(
                 script.Id, scene.Order, scene.VisualDescription, script.Visual, prompt, seed, attempt: 0,
-                englishDescription: prompt.SceneText, cancellationToken: ct);
+                englishDescription: prompt.SceneText, estimatedTokens: prompt.EstimatedTokens,
+                estimatedSceneTokens: prompt.EstimatedSceneTokens, cancellationToken: ct);
 
             _logger.LogInformation(
                 "Job {JobId}: immagine scena {Order}/{Total} pronta.", job.Id, scene.Order, script.Scenes.Count);

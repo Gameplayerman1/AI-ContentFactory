@@ -8,30 +8,14 @@ namespace ContentFactory.Core.Scripting;
 
 public class ScriptGenerationService
 {
-    private const string ResponseSchema = """
-        {
-          "type": "object",
-          "properties": {
-            "title": { "type": "string" },
-            "hook": { "type": "string" },
-            "scenes": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "narration": { "type": "string" },
-                  "visualDescription": { "type": "string" },
-                  "estimatedDurationSeconds": { "type": "integer" }
-                },
-                "required": ["narration", "visualDescription", "estimatedDurationSeconds"]
-              }
-            }
-          },
-          "required": ["title", "hook", "scenes"]
-        }
-        """;
-
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>
+    /// Parametri della sola generazione degli script: finestra di contesto ampia (prompt e risposta strutturata non
+    /// devono superarla, altrimenti Ollama scarta l'inizio del prompt) e temperatura più bassa per un cast stabile.
+    /// Nessun seed fisso. Gli altri usi di <see cref="ITextGenerator"/> restano ai default del provider.
+    /// </summary>
+    public static readonly TextGenerationOptions GenerationOptions = new(NumCtx: 8192, Temperature: 0.4);
 
     private readonly ITextGenerator _generator;
     private readonly IdeaService _ideas;
@@ -98,9 +82,28 @@ public class ScriptGenerationService
             }
         }
 
+        // La descrizione visiva composta non viene mai troncata: se non sta nel limite, l'errore è esplicito.
+        var scenes = ToSceneInputs(generated);
+        EnsureVisualDescriptionsFit(scenes);
+
         // Unico salvataggio: avviene solo dopo la validazione di formato.
-        return await _scripts.CreateAsync(
-            ideaId, generated.Title, generated.Hook, ToSceneInputs(generated), sourceJobId, cancellationToken);
+        return await _scripts.CreateAsync(ideaId, generated.Title, generated.Hook, scenes, sourceJobId, cancellationToken);
+    }
+
+    private static void EnsureVisualDescriptionsFit(IReadOnlyList<SceneInput> scenes)
+    {
+        for (var i = 0; i < scenes.Count; i++)
+        {
+            var length = scenes[i].VisualDescription.Trim().Length;
+            if (length > Scene.VisualDescriptionMaxLength)
+            {
+                throw new ScriptValidationException(
+                    $"Scenes[{i}].{nameof(Scene.VisualDescription)}",
+                    $"Scena {i + 1}: la descrizione visiva composta dalla regia è di {length} caratteri e supera " +
+                    $"il limite di {Scene.VisualDescriptionMaxLength}. Nessun dettaglio è stato troncato: " +
+                    "rigenera lo script o accorcia i campi di regia.");
+            }
+        }
     }
 
     /// <summary>Nessun formato configurato → formato di sistema; formato configurato ma inutilizzabile → errore.</summary>
@@ -115,7 +118,8 @@ public class ScriptGenerationService
     private async Task<GeneratedScript> RequestScriptAsync(
         string systemPrompt, string userPrompt, CancellationToken cancellationToken)
     {
-        var json = await _generator.GenerateJsonAsync(systemPrompt, userPrompt, ResponseSchema, cancellationToken);
+        var json = await _generator.GenerateJsonAsync(
+            systemPrompt, userPrompt, ScriptResponseSchema.Json, cancellationToken, GenerationOptions);
         return Parse(json);
     }
 
@@ -127,13 +131,44 @@ public class ScriptGenerationService
            "Genera di nuovo lo script completo correggendo questi problemi.";
 
     // Nessuna correzione dei valori: validator e ScriptService decidono se lo script è accettabile.
+    // La regia di ogni scena diventa la sua VisualDescription (stringa); i tratti del cast sono riutilizzati dal codice.
     private static List<SceneInput> ToSceneInputs(GeneratedScript generated)
-        => (generated.Scenes ?? new List<GeneratedScene>())
-            .Select(s => new SceneInput(
-                s.Narration ?? string.Empty,
-                s.VisualDescription ?? string.Empty,
-                s.EstimatedDurationSeconds))
+    {
+        var cast = ToCast(generated.Cast);
+        var scenes = (generated.Scenes ?? new List<GeneratedScene?>())
+            .Select(s => s ?? new GeneratedScene(null, null, 0, null, null, null, null))
             .ToList();
+
+        var result = new List<SceneInput>(scenes.Count);
+        foreach (var scene in scenes)
+        {
+            var direction = ToDirectedScene(scene);
+
+            // Risposte senza regia strutturata (formato precedente): vale la descrizione visiva così com'è.
+            var visual = direction.IsEmpty && !string.IsNullOrWhiteSpace(scene.VisualDescription)
+                ? scene.VisualDescription
+                : SceneDirectionComposer.Compose(cast, direction);
+
+            result.Add(new SceneInput(scene.Narration ?? string.Empty, visual, scene.EstimatedDurationSeconds));
+        }
+
+        return result;
+    }
+
+    private static List<CastMember> ToCast(List<GeneratedCastMember?>? generated)
+        => (generated ?? new List<GeneratedCastMember?>())
+            .Where(c => c is not null && !string.IsNullOrWhiteSpace(c.Name))
+            .Select(c => new CastMember(
+                c!.Name!.Trim(),
+                (c.IdentifyingTraits ?? new List<string?>()).Select(t => t ?? string.Empty).ToList()))
+            .ToList();
+
+    private static DirectedScene ToDirectedScene(GeneratedScene scene)
+        => new(
+            scene.Event ?? string.Empty,
+            scene.Shot ?? string.Empty,
+            scene.Composition ?? string.Empty,
+            scene.Setting ?? string.Empty);
 
     // Script non persistito, usato solo per la verifica di formato (la data non viene letta dal validator).
     private static Script ToTransientScript(int ideaId, GeneratedScript generated)
@@ -156,7 +191,13 @@ public class ScriptGenerationService
         }
     }
 
-    private sealed record GeneratedScript(string? Title, string? Hook, List<GeneratedScene>? Scenes);
+    private sealed record GeneratedScript(
+        string? Title, string? Hook, List<GeneratedCastMember?>? Cast, List<GeneratedScene?>? Scenes);
 
-    private sealed record GeneratedScene(string? Narration, string? VisualDescription, int EstimatedDurationSeconds);
+    private sealed record GeneratedCastMember(string? Name, List<string?>? IdentifyingTraits);
+
+    // VisualDescription non fa parte dello schema richiesto: serve solo a leggere risposte nel formato precedente.
+    private sealed record GeneratedScene(
+        string? Narration, string? VisualDescription, int EstimatedDurationSeconds, string? Event, string? Shot,
+        string? Composition, string? Setting);
 }

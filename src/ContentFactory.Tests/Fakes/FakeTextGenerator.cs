@@ -26,6 +26,12 @@ public sealed class FakeTextGenerator : ITextGenerator
 
     public string? LastUserPrompt { get; private set; }
 
+    /// <summary>Schema JSON dell'ultima richiesta.</summary>
+    public string? LastSchema { get; private set; }
+
+    /// <summary>Opzioni dell'ultima richiesta (nulle se la chiamata non ne ha passate).</summary>
+    public TextGenerationOptions? LastOptions { get; private set; }
+
     /// <summary>Prompt utente di tutte le chiamate, in ordine.</summary>
     public IReadOnlyList<string> UserPrompts => _userPrompts;
 
@@ -47,11 +53,14 @@ public sealed class FakeTextGenerator : ITextGenerator
     }
 
     public Task<string> GenerateJsonAsync(
-        string systemPrompt, string userPrompt, string jsonSchema, CancellationToken cancellationToken = default)
+        string systemPrompt, string userPrompt, string jsonSchema, CancellationToken cancellationToken = default,
+        TextGenerationOptions? options = null)
     {
         Calls++;
+        LastOptions = options;
         LastSystemPrompt = systemPrompt;
         LastUserPrompt = userPrompt;
+        LastSchema = jsonSchema;
         _systemPrompts.Add(systemPrompt);
         _userPrompts.Add(userPrompt);
 

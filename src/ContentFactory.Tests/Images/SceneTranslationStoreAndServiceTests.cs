@@ -76,51 +76,79 @@ public sealed class SceneTranslationStoreAndServiceTests : IDisposable
         Assert.Equal(1, _text.Calls);
 
         var json = JsonNode.Parse(await File.ReadAllTextAsync(_options.TranslationPathFor(2)))!.AsObject();
-        Assert.Equal(2, json["version"]!.GetValue<int>());
-        Assert.Equal(2, json["promptVersion"]!.GetValue<int>());
+        Assert.Equal(4, json["version"]!.GetValue<int>());
+        Assert.Equal(4, json["promptVersion"]!.GetValue<int>());
         Assert.Equal(SceneDescriptionTranslationPrompt.Version, json["promptVersion"]!.GetValue<int>());
         Assert.Equal(2, json["scriptId"]!.GetValue<int>());
         Assert.Matches("^[0-9a-f]{64}$", json["sourceFingerprint"]!.GetValue<string>());
         Assert.NotNull(json["generatedAtUtc"]);
-        Assert.Equal("Pino", json["characters"]![0]!["name"]!.GetValue<string>());
-        Assert.Equal(TranslationResponses.Pigeon, json["characters"]![0]!["description"]!.GetValue<string>());
+        var subject = json["subjects"]![0]!;
+        Assert.Equal("s1", subject["id"]!.GetValue<string>());
+        Assert.Equal("Pino", subject["name"]!.GetValue<string>());
+        Assert.Equal("pigeon", subject["ref"]!.GetValue<string>());
+        Assert.Equal(TranslationResponses.Pino.Traits, subject["traits"]!.AsArray().Select(t => t!.GetValue<string>()).ToArray());
+        Assert.Null(subject["short"]); // la forma breve è derivata, non salvata
 
         var scenes = json["scenes"]!.AsArray();
         Assert.Equal(3, scenes.Count);
         Assert.Equal(1, scenes[0]!["order"]!.GetValue<int>());
         Assert.Matches("^[0-9a-f]{64}$", scenes[0]!["sourceHash"]!.GetValue<string>());
-        Assert.Equal("English 1", scenes[0]!["description"]!.GetValue<string>());
-        Assert.Equal("Pino", scenes[0]!["characters"]![0]!.GetValue<string>());
-        Assert.Equal(string.Empty, scenes[0]!["colors"]!.GetValue<string>());
+        Assert.Equal("English 1", scenes[0]!["environment"]!.GetValue<string>());
+        Assert.Equal("s1", scenes[0]!["subjects"]![0]!["id"]!.GetValue<string>());
+        Assert.Equal("action 1", scenes[0]!["subjects"]![0]!["action"]!.GetValue<string>());
+        Assert.Equal(string.Empty, scenes[0]!["framing"]!.GetValue<string>());
+        Assert.Equal(string.Empty, scenes[0]!["palette"]!.GetValue<string>());
         Assert.Equal(string.Empty, scenes[0]!["lighting"]!.GetValue<string>());
+        Assert.Empty(scenes[0]!["groups"]!.AsArray());
+        Assert.Empty(scenes[0]!["objects"]!.AsArray());
+        Assert.Empty(scenes[0]!["interactions"]!.AsArray());
+        Assert.Empty(scenes[0]!["avoid"]!.AsArray());
         Assert.False(File.Exists(_options.TranslationPathFor(2) + ".tmp"));
     }
 
     [Fact]
-    public async Task Get_SceneWithoutCharactersAndSceneWithSeveral_ArePersistedCorrectly()
+    public async Task Get_RichScene_IsPersistedAndReadBackIdentically()
     {
         _text.Responder = null;
         _text.Response = TranslationResponses.Json(
             new[]
             {
-                new SceneSpec(1, "an empty meadow", Array.Empty<string>(), "completely gray meadow", "dim light"),
-                new SceneSpec(2, "the two friends meet", new[] { "Pino", "Briciola" }),
-                new SceneSpec(3, "the rabbit waves", new[] { "Briciola" })
+                new SceneSpec(1, "an empty meadow", Framing: "wide shot",
+                    Palette: new EvidenceSpec("gray tones", "Pino vola"),
+                    Lighting: new EvidenceSpec("dim light", "vola sul bosco"),
+                    Avoid: new[] { new AvoidSpec("text", "Pino") }),
+                new SceneSpec(2, "the garden",
+                    new[] { new SceneSubjectSpec("s1", "on the left", "standing"), new SceneSubjectSpec("s2", "on the right", "sitting") },
+                    Groups: new[] { new GroupSpec("g1", "people", "a crowd", new[] { "red hats" }, "behind", "cheering") },
+                    Objects: new[] { new ObjectSpec("o1", "flower", new[] { "gray petals" }, "between them") },
+                    Interactions: new[] { new InteractionSpec("s2", new[] { "o1", "s1" }, "{s2} offers {o1} to {s1}") }),
+                new SceneSpec(3, "a field", new[] { new SceneSubjectSpec("s2", "waving") })
             },
-            ("Pino", "small pigeon"), ("Briciola", "cream rabbit"));
+            TranslationResponses.Pino, TranslationResponses.Briciola);
 
-        await Service().GetAsync(ThreeScenes());
+        var outcome = await Service().GetAsync(ThreeScenes());
         var read = await _store.ReadAsync(1);
 
-        Assert.Empty(read!.Scenes[0].Characters);
-        Assert.Equal("completely gray meadow", read.Scenes[0].Colors);
+        Assert.Equal(Flatten(outcome.File), Flatten(read!));
+        Assert.Empty(read!.Scenes[0].Subjects);
+        Assert.Equal("wide shot", read.Scenes[0].Framing);
+        Assert.Equal("gray tones", read.Scenes[0].Palette);
         Assert.Equal("dim light", read.Scenes[0].Lighting);
-        Assert.Equal(new[] { "Pino", "Briciola" }, read.Scenes[1].Characters);
-        Assert.Equal(new[] { "Pino", "Briciola" }, read.Characters.Select(c => c.Name).ToArray());
+        Assert.Equal(new[] { "text" }, read.Scenes[0].Avoid);
+        Assert.Equal(new[] { "s1", "s2" }, read.Scenes[1].Subjects.Select(s => s.Id).ToArray());
+        Assert.Equal("{s2} offers {o1} to {s1}", Assert.Single(read.Scenes[1].Interactions).Text);
+        Assert.Equal(new[] { "o1", "s1" }, Assert.Single(read.Scenes[1].Interactions).Targets.ToArray());
+        Assert.Equal("a crowd", Assert.Single(read.Scenes[1].Groups).Count);
+        Assert.Equal(new[] { "s1", "s2" }, read.Subjects.Select(c => c.Id).ToArray());
+        Assert.True(SceneTranslationFingerprint.IsReusable(
+            read, 1, ThreeScenes().Scenes.Select(s => new SceneDescriptionInput(s.Order, s.VisualDescription)).ToList()));
     }
 
-    [Fact]
-    public async Task Get_FileOfTheFormerFormat_IsRegeneratedAndOverwrittenWithSchemaTwo()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Get_FileOfAFormerFormat_IsRegeneratedAndOverwrittenWithSchemaFour(int formerVersion)
     {
         var scenes = ThreeScenes();
         var fingerprint = SceneTranslationFingerprint.Compute(
@@ -128,7 +156,7 @@ public sealed class SceneTranslationStoreAndServiceTests : IDisposable
 
         Directory.CreateDirectory(Path.GetDirectoryName(_options.TranslationPathFor(1))!);
         await File.WriteAllTextAsync(_options.TranslationPathFor(1), $$"""
-            { "version": 1, "promptVersion": 1, "scriptId": 1,
+            { "version": {{formerVersion}}, "promptVersion": {{formerVersion}}, "scriptId": 1,
               "sourceFingerprint": "{{fingerprint}}",
               "generatedAtUtc": "2026-06-01T10:00:00Z", "characters": [],
               "scenes": [ { "order": 1, "sourceHash": "x", "description": "vecchia" } ] }
@@ -139,26 +167,29 @@ public sealed class SceneTranslationStoreAndServiceTests : IDisposable
         Assert.False(outcome.Reused);
         Assert.Equal(1, _text.Calls);
         var json = JsonNode.Parse(await File.ReadAllTextAsync(_options.TranslationPathFor(1)))!.AsObject();
-        Assert.Equal(2, json["version"]!.GetValue<int>());
-        Assert.Equal(2, json["promptVersion"]!.GetValue<int>());
+        Assert.Equal(4, json["version"]!.GetValue<int>());
+        Assert.Equal(4, json["promptVersion"]!.GetValue<int>());
+        Assert.NotNull(json["subjects"]);
+        Assert.Null(json["characters"]);
     }
 
     [Fact]
-    public async Task Get_UnknownCharacterInTheTranslation_FailsWithoutWritingTheFile()
+    public async Task Get_UnknownSubjectInTheTranslation_FailsAfterTheSingleRetryWithoutWritingTheFile()
     {
         _text.Responder = null;
         _text.Response = TranslationResponses.Json(
             new[]
             {
-                new SceneSpec(1, "one", new[] { "Fantasma" }),
+                new SceneSpec(1, "one", new[] { new SceneSubjectSpec("s9") }),
                 new SceneSpec(2, "two"),
                 new SceneSpec(3, "three")
             },
-            ("Pino", "small pigeon"));
+            TranslationResponses.Pino);
 
         var ex = await Assert.ThrowsAsync<TextGenerationException>(() => Service().GetAsync(ThreeScenes()));
 
-        Assert.Contains("Fantasma", ex.Message);
+        Assert.Contains("s9", ex.Message);
+        Assert.Equal(2, _text.Calls); // un solo nuovo tentativo
         Assert.False(File.Exists(_options.TranslationPathFor(1)));
         Assert.Equal(0, _unloader.Calls);
     }
@@ -224,9 +255,10 @@ public sealed class SceneTranslationStoreAndServiceTests : IDisposable
 
     [Theory]
     [InlineData("non è json")]
-    [InlineData("""{ "version": 2 }""")]
-    [InlineData("""{ "version": 1, "scenes": [], "characters": [], "sourceFingerprint": "x" }""")]
-    [InlineData("""{ "version": 99, "scenes": [], "characters": [], "sourceFingerprint": "x" }""")]
+    [InlineData("""{ "version": 4 }""")]
+    [InlineData("""{ "version": 3, "scenes": [], "subjects": [], "sourceFingerprint": "x" }""")]
+    [InlineData("""{ "version": 2, "scenes": [], "characters": [], "sourceFingerprint": "x" }""")]
+    [InlineData("""{ "version": 99, "scenes": [], "subjects": [], "sourceFingerprint": "x" }""")]
     public async Task Get_MissingOrInvalidFile_Regenerates(string content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_options.TranslationPathFor(1))!);
@@ -369,8 +401,13 @@ public sealed class SceneTranslationStoreAndServiceTests : IDisposable
 
     // Le liste dei record si confrontano per riferimento: si appiattisce il contenuto per confrontarlo per valore.
     private static string[] Flatten(SceneTranslationFile file)
-        => file.Characters.Select(c => $"C|{c.Name}|{c.Description}")
+        => file.Subjects.Select(c => $"C|{c.Id}|{c.Name}|{c.Ref}|{string.Join(",", c.Traits)}")
             .Concat(file.Scenes.Select(s =>
-                $"S|{s.Order}|{s.SourceHash}|{string.Join(",", s.Characters)}|{s.Description}|{s.Colors}|{s.Lighting}"))
+                $"S|{s.Order}|{s.SourceHash}|{s.Framing}|" +
+                $"{string.Join(",", s.Subjects.Select(x => $"{x.Id}:{x.Position}:{x.Action}"))}|" +
+                $"{string.Join(",", s.Groups.Select(g => $"{g.Id}:{g.Ref}:{g.Count}:{string.Join("+", g.Traits)}:{g.Position}:{g.Action}"))}|" +
+                $"{string.Join(",", s.Objects.Select(o => $"{o.Id}:{o.Ref}:{string.Join("+", o.Traits)}:{o.Position}"))}|" +
+                $"{string.Join(",", s.Interactions.Select(i => $"{i.Actor}>{string.Join("+", i.Targets)}:{i.Text}"))}|" +
+                $"{s.Environment}|{s.Palette}|{s.Lighting}|{string.Join(",", s.Avoid)}"))
             .ToArray();
 }

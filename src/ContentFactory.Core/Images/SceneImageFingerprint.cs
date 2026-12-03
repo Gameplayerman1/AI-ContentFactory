@@ -35,9 +35,13 @@ public static class SceneImageFingerprint
     /// Da incrementare solo per un cambiamento voluto che renda obsolete tutte le immagini esistenti.
     /// 1 = prompt dalla descrizione originale; 2 = il soggetto del prompt è la descrizione tradotta in inglese;
     /// 3 = prompt composto dai campi strutturati della scena (personaggi canonici, azioni e ambiente, colori, luce)
-    /// con Palette e Lighting del profilo usate solo come predefiniti.
+    /// con Palette e Lighting del profilo usate solo come predefiniti;
+    /// 4 = schema di traduzione v3: soggetti generici con descrizione completa/breve e azione, composizione,
+    /// esclusioni nel negative prompt;
+    /// 5 = schema di traduzione v4: soggetti con ID e tratti ordinati, gruppi, oggetti, interazioni, luce ed
+    /// esclusioni con evidenza letterale.
     /// </summary>
-    public const int PipelineVersion = 3;
+    public const int PipelineVersion = 5;
 
     public static SceneImageHashes Compute(
         string description, VisualSnapshot? visual, ImageGenerationSettings settings, ImagePrompt finalPrompt)

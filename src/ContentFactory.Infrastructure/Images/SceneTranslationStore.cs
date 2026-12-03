@@ -41,8 +41,8 @@ public class SceneTranslationStore
             var json = await File.ReadAllTextAsync(path, cancellationToken);
             var file = JsonSerializer.Deserialize<SceneTranslationFile>(json, JsonOptions);
 
-            // Il formato precedente (versione 1) non è più valido: la traduzione va rifatta con lo schema v2.
-            return file is { Version: SceneTranslationFile.CurrentVersion, Scenes: not null, Characters: not null }
+            // I formati precedenti (versioni 1 e 2) non sono più validi: la traduzione va rifatta con lo schema v3.
+            return file is { Version: SceneTranslationFile.CurrentVersion, Scenes: not null, Subjects: not null }
                    && !string.IsNullOrEmpty(file.SourceFingerprint)
                 ? file
                 : null;

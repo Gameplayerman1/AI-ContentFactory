@@ -15,7 +15,8 @@ public static class ScriptPromptBuilder
     private const double WordsPerSecond = 2.5;
 
     private const string SystemPrompt =
-        "Sei uno sceneggiatore di video brevi. " +
+        "Sei uno sceneggiatore e un regista visivo di video brevi: non ti limiti a raccontare, ma decidi " +
+        "concretamente come costruire ogni scena. " +
         "Rispondi esclusivamente con un oggetto JSON conforme allo schema richiesto, senza testo aggiuntivo.";
 
     public static ScriptPrompt Build(Channel channel, Idea idea, GenerationFormat format)
@@ -32,6 +33,8 @@ public static class ScriptPromptBuilder
         AppendEditorialContext(user, channel, idea);
         user.AppendLine();
         AppendFormatConstraints(user, channel, format);
+        user.AppendLine();
+        AppendVisualDirection(user);
 
         return new ScriptPrompt(SystemPrompt, user.ToString().TrimEnd());
     }
@@ -56,7 +59,7 @@ public static class ScriptPromptBuilder
     private static void AppendFormatConstraints(StringBuilder sb, Channel channel, GenerationFormat format)
     {
         sb.AppendLine("VINCOLI DI FORMATO");
-        sb.AppendLine("- Scrivi tutti i testi (titolo, hook, narrazione, descrizioni visive) nella lingua indicata.");
+        sb.AppendLine("- Scrivi tutti i testi (titolo, hook, narrazione e tutti i campi di regia visiva) nella lingua indicata.");
         sb.AppendLine($"- Titolo: massimo {Script.TitleMaxLength} caratteri.");
         sb.AppendLine($"- Hook: massimo {Script.HookMaxLength} caratteri.");
 
@@ -79,8 +82,8 @@ public static class ScriptPromptBuilder
             : $"- Durata di ogni scena: da {format.MinSceneSeconds} a {format.MaxSceneSeconds} secondi (numero intero).");
 
         sb.AppendLine($"- Durata totale delle scene: non superiore a {format.MaxTotalSeconds} secondi.");
-        sb.AppendLine("- Ogni scena ha una narrazione (il testo letto dalla voce), " +
-                      "una descrizione visiva (cosa si vede a schermo) e la durata in secondi.");
+        sb.AppendLine("- Ogni scena ha una narrazione (il testo letto dalla voce), la durata in secondi e la regia " +
+                      "visiva di ciò che si vede a schermo (vedi REGIA VISIVA).");
 
         if (!string.IsNullOrWhiteSpace(format.Instructions))
         {
@@ -88,6 +91,34 @@ public static class ScriptPromptBuilder
         }
     }
 
+    // Istruzioni di regia visiva: brevi e generiche, valide per qualsiasi canale e contenuto. Pubblico, tono, argomenti
+    // e vincoli vengono dal contesto editoriale; qui non c'è alcuna regola legata a un tipo di contenuto. Il prompt
+    // resta piccolo di proposito: con un modello di dimensioni ridotte poche regole decisive valgono più di molte.
+    private static void AppendVisualDirection(StringBuilder sb)
+    {
+        sb.AppendLine("REGIA VISIVA");
+        sb.AppendLine("Sei anche il regista: per ogni scena scegli un momento preciso della storia e decidi come si vede.");
+        sb.AppendLine("- \"cast\": i soggetti ricorrenti o riconoscibili. Per ciascuno \"name\" (il nome usato nelle scene) e " +
+                      "da 2 a 4 \"identifyingTraits\": tratti visivi distintivi, brevi e concreti. Il primo dice che cosa è " +
+                      "il soggetto; gli altri sono colori, forme, materiali o accessori plausibili per quel tipo di soggetto. " +
+                      "Sono gli unici dettagli fisici: valgono per tutte le scene e non cambiano.");
+        sb.AppendLine("- \"event\": l'evento concreto che la scena mostra (chi o cosa fa, subisce o raggiunge qualcosa).");
+        sb.AppendLine("- \"shot\": inquadratura e angolazione scelte per far capire quell'evento.");
+        sb.AppendLine("- \"composition\": descrizione naturale e completa dell'immagine, in frasi: dove si trova ogni " +
+                      "soggetto, la posa, cosa fa e come interagisce con gli altri (gesto, direzione dello sguardo). " +
+                      "Chiama i soggetti con il loro nome del cast.");
+        sb.AppendLine("- \"setting\": il luogo e come sono disposti i suoi elementi.");
+        sb.AppendLine("Regole:");
+        sb.AppendLine("- Ogni scena è un evento diverso che fa avanzare la storia: cambiano in modo visibile luogo, " +
+                      "elementi, distanze o stato delle cose. Non ripetere inquadratura, ambiente o composizione della scena " +
+                      "precedente senza motivo.");
+        sb.AppendLine("- Mostra gli eventi importanti, non lasciarli solo nella narrazione: un percorso mostra partenza e " +
+                      "direzione, una forma va resa leggibile, un arrivo mostra ciò che lo raggiunge.");
+        sb.AppendLine("- Pose e azioni sono coerenti tra loro e con la narrazione; ogni elemento ha un solo posto " +
+                      "(primo piano, centro o sfondo; sinistra o destra). Azioni e interazioni devono potersi vedere.");
+        sb.AppendLine("- Ogni scena si capisce da sola, senza rimandi alle altre. Non inventare elementi che la storia non " +
+                      "giustifica. I quattro campi di una scena restano sotto circa 1000 caratteri in totale.");
+    }
     // I campi vuoti o composti da soli spazi vengono omessi.
     private static void AppendField(StringBuilder sb, string label, string? value)
     {

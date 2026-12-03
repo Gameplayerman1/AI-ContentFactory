@@ -116,6 +116,37 @@ public sealed class SceneImageMetadataStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Save_RecordsTheEstimatedTokensWhenGivenAndNullOtherwise()
+    {
+        WriteImage();
+
+        var with = await _store.SaveAsync(1, 1, "Un orso", Visual, Prompt, 1001, 0, estimatedTokens: 123);
+        var read = await _store.ReadAsync(1, 1);
+        var without = await _store.SaveAsync(1, 1, "Un orso", Visual, Prompt, 1001, 0);
+
+        Assert.Equal(123, with.EstimatedTokens);
+        Assert.Equal(123, read!.EstimatedTokens);
+        Assert.Null(without.EstimatedTokens);
+        Assert.Equal(with.Fingerprint, without.Fingerprint); // il dato è solo di audit
+    }
+
+    [Fact]
+    public async Task Save_RecordsTheSceneTokenEstimateSeparatelyFromTheFullPromptEstimate()
+    {
+        WriteImage();
+
+        var with = await _store.SaveAsync(
+            1, 1, "Un orso", Visual, Prompt, 1001, 0, estimatedTokens: 123, estimatedSceneTokens: 45);
+        var read = await _store.ReadAsync(1, 1);
+        var without = await _store.SaveAsync(1, 1, "Un orso", Visual, Prompt, 1001, 0, estimatedTokens: 123);
+
+        Assert.Equal(123, read!.EstimatedTokens);
+        Assert.Equal(45, read.EstimatedSceneTokens);
+        Assert.Null(without.EstimatedSceneTokens);
+        Assert.Equal(with.Fingerprint, without.Fingerprint); // dati solo di audit
+    }
+
+    [Fact]
     public async Task Read_RecordWrittenByThePreviousPipeline_StillReadsWithoutEnglishDescription()
     {
         WriteImage();

@@ -40,10 +40,13 @@ public class SceneImageMetadataStore
     /// <param name="prompt">Prompt finale effettivamente inviato al generatore.</param>
     /// <param name="attempt">0 alla prima generazione; da aumentare a ogni rigenerazione.</param>
     /// <param name="englishDescription">Descrizione inglese effettivamente usata come soggetto del prompt (audit).</param>
+    /// <param name="estimatedTokens">Stima dei token dell'intero prompt positivo (audit).</param>
+    /// <param name="estimatedSceneTokens">Stima dei token della sola parte di scena del prompt positivo (audit).</param>
     /// <exception cref="ImageGenerationException">PNG mancante o metadati non scrivibili.</exception>
     public async Task<SceneImageRecord> SaveAsync(
         int scriptId, int sceneOrder, string description, VisualSnapshot? visual, ImagePrompt prompt,
-        long seed, int attempt, string? englishDescription = null, CancellationToken cancellationToken = default)
+        long seed, int attempt, string? englishDescription = null,
+        int? estimatedTokens = null, int? estimatedSceneTokens = null, CancellationToken cancellationToken = default)
     {
         var imagePath = _options.OutputPathFor(scriptId, sceneOrder);
         var metadataPath = _options.MetadataPathFor(scriptId, sceneOrder);
@@ -76,7 +79,9 @@ public class SceneImageMetadataStore
                 _timeProvider.GetUtcNow().UtcDateTime,
                 image.Length,
                 image.LastWriteTimeUtc,
-                englishDescription);
+                englishDescription,
+                estimatedTokens,
+                estimatedSceneTokens);
 
             await File.WriteAllTextAsync(
                 tempPath, JsonSerializer.Serialize(record, JsonOptions), cancellationToken);

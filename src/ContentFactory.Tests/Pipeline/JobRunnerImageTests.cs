@@ -23,7 +23,12 @@ public sealed class JobRunnerImageTests : IDisposable
 {
     private readonly SqliteConnection _connection;
     private readonly ServiceProvider _provider;
-    private const string Pigeon = TranslationResponses.Pigeon;
+    private static readonly string Pigeon = TranslationResponses.Full(TranslationResponses.Pino);
+
+    // Soggetto "Pino" con la sua azione "action N" e l'ambiente "English N" (traduzione di prova di ForPrompt).
+    private static string Unit(int order) => $"{Pigeon}, action {order}, English {order}";
+
+    private static SceneSubjectSpec Act(string id, string action = "", string position = "") => new(id, action, position);
 
     private readonly FakeImageGenerator _generator = new();
     private readonly FakeTextGenerator _text = new();
@@ -69,8 +74,8 @@ public sealed class JobRunnerImageTests : IDisposable
 
         _provider = services.BuildServiceProvider();
 
-        // Traduzione di prova (schema v2): personaggio "Pino" in ogni scena e azione "English N".
-        // Il prompt è "<descrizione canonica>, English N" seguito da palette, luce, stile e tecnica del profilo.
+        // Traduzione di prova (schema v4): soggetto "Pino" (s1) in ogni scena con azione "action N" e ambiente "English N".
+        // Il prompt è "<ref e tratti di Pino>, action N, English N" seguito da palette, luce, stile e tecnica del profilo.
         _text.Responder = (_, user) => TranslationResponses.ForPrompt(user);
 
         using (var scope = _provider.CreateScope())
@@ -110,7 +115,7 @@ public sealed class JobRunnerImageTests : IDisposable
         {
             var call = _generator.Calls[i - 1];
             // Il soggetto è la descrizione inglese, non quella italiana ("Visuale {i}").
-            Assert.Equal($"{Pigeon}, English {i}", call.Prompt);
+            Assert.Equal(Unit(i), call.Prompt);
             Assert.Equal((long)scriptId * 1000 + i, call.Seed);
             Assert.Equal(Path.Combine(_dir, $"script-{scriptId}", $"scene-{i}.png"), call.Path);
             Assert.True(File.Exists(call.Path));
@@ -180,7 +185,7 @@ public sealed class JobRunnerImageTests : IDisposable
         await _runner.ProcessNextAsync();
 
         var call = Assert.Single(_generator.Calls);
-        Assert.Equal($"{Pigeon}, English 1", call.Prompt);
+        Assert.Equal(Unit(1), call.Prompt);
         Assert.Equal(_options.NegativePrompt, call.NegativePrompt);
         Assert.DoesNotContain("photorealistic", call.NegativePrompt);
     }
@@ -194,10 +199,10 @@ public sealed class JobRunnerImageTests : IDisposable
 
         Assert.Equal(2, _generator.Calls.Count);
         Assert.Equal(
-            $"{Pigeon}, English 1, pastel palette, warm light, watercolor illustration, soft brush",
+            $"{Unit(1)}, pastel palette, warm light, watercolor illustration, soft brush",
             _generator.Calls[0].Prompt);
         Assert.Equal(
-            $"{Pigeon}, English 2, pastel palette, warm light, watercolor illustration, soft brush",
+            $"{Unit(2)}, pastel palette, warm light, watercolor illustration, soft brush",
             _generator.Calls[1].Prompt);
         Assert.All(_generator.Calls, c => Assert.Equal("dark, text", c.NegativePrompt)); // il profilo ha la priorità
     }
@@ -211,7 +216,7 @@ public sealed class JobRunnerImageTests : IDisposable
         await _runner.ProcessNextAsync();
 
         Assert.Equal(
-            $"{Pigeon}, English 1, pastel palette, warm light, watercolor illustration, soft brush, high detail",
+            $"{Unit(1)}, pastel palette, warm light, watercolor illustration, soft brush, high detail",
             Assert.Single(_generator.Calls).Prompt);
     }
 
@@ -236,9 +241,12 @@ public sealed class JobRunnerImageTests : IDisposable
             Assert.Equal(call.Seed, record.Seed);
             Assert.Equal(0, record.Attempt);
             Assert.Equal(SceneImageFingerprint.PipelineVersion, record.PipelineVersion);
-            Assert.Equal(3, record.PipelineVersion);
+            Assert.Equal(5, record.PipelineVersion);
             // La descrizione inglese registrata è la parte di scena del prompt (senza stile e tecnica).
-            Assert.Equal($"{Pigeon}, English {order}, pastel palette, warm light", record.EnglishDescription);
+            Assert.Equal($"{Unit(order)}, pastel palette, warm light", record.EnglishDescription);
+            Assert.Equal((int?)PromptTokenEstimator.Estimate(call.Prompt), record.EstimatedTokens);
+            Assert.Equal((int?)PromptTokenEstimator.Estimate(record.EnglishDescription), record.EstimatedSceneTokens);
+            Assert.True(record.EstimatedTokens > record.EstimatedSceneTokens);
             Assert.Equal("Acquerello", record.ProfileName);
             Assert.Equal(new FileInfo(call.Path).Length, record.ImageLength);
 
@@ -317,90 +325,168 @@ public sealed class JobRunnerImageTests : IDisposable
         Assert.Equal(_options.TranslationPathFor(scriptId), Path.Combine(_dir, $"script-{scriptId}", "visual-descriptions.en.json"));
         Assert.Equal(scriptId, file.ScriptId);
         Assert.Equal(new[] { 1, 2 }, file.Scenes.Select(s => s.Order).ToArray());
-        Assert.Equal(2, file.Version);
-        Assert.Equal(2, file.PromptVersion);
-        Assert.Equal("English 1", file.ImageContentFor(1)!.Description);
-        Assert.Equal(Pigeon, Assert.Single(file.ImageContentFor(1)!.Characters).Description);
-        Assert.Equal("English 1", file.SceneFor(1)!.Description);
-        Assert.Equal(new[] { "Pino" }, file.SceneFor(1)!.Characters);
-        Assert.Equal("Pino", Assert.Single(file.Characters).Name);
+        Assert.Equal(4, file.Version);
+        Assert.Equal(4, file.PromptVersion);
+        Assert.Equal("English 1", file.ImageContentFor(1)!.Environment);
+        var pino = Assert.Single(file.ImageContentFor(1)!.Subjects);
+        Assert.Equal(TranslationResponses.Pino.Ref, pino.Ref);
+        Assert.Equal(TranslationResponses.Pino.Traits, pino.Traits);
+        Assert.Equal("action 1", pino.Action);
+        Assert.Equal("English 1", file.SceneFor(1)!.Environment);
+        Assert.Equal(new[] { "s1" }, file.SceneFor(1)!.Subjects.Select(s => s.Id).ToArray());
+        Assert.Equal("Pino", Assert.Single(file.Subjects).Name);
     }
 
     [Fact]
-    public async Task ProcessNext_ComposesTheStructuredScene_CharactersActionColorsLighting_AndSceneWithoutCharacters()
+    public async Task ProcessNext_ComposesTheStructuredScene_FramingSubjectsActionsPaletteLighting_AndSceneWithoutSubjects()
     {
-        await SeedJobAsync(sceneCount: 2);
+        await SeedJobAsync(sceneCount: 2, sourceText: "fiori grigi, luce serale");
         _text.Responder = null;
         _text.Response = TranslationResponses.Json(
             new[]
             {
-                new SceneSpec(1, "the two friends talk in a garden", new[] { "Pino", "Briciola" },
-                    "completely gray garden", "dim evening light"),
+                new SceneSpec(1, "a garden",
+                    new[] { Act("s1", "standing", "on the left"), Act("s2", "sitting", "on the right") },
+                    "two subjects side by side",
+                    Palette: new EvidenceSpec("gray flowers", "fiori grigi"),
+                    Lighting: new EvidenceSpec("dim evening light", "luce serale")),
                 new SceneSpec(2, "an empty meadow")
             },
-            ("Pino", "small pigeon, pearl-grey feathers"), ("Briciola", "cream rabbit, blue bow"));
+            TranslationResponses.Pino, TranslationResponses.Briciola);
 
         await _runner.ProcessNextAsync();
 
         Assert.Equal(
-            "small pigeon, pearl-grey feathers. cream rabbit, blue bow, the two friends talk in a garden, " +
-            "completely gray garden, dim evening light",
+            $"two subjects side by side, {TranslationResponses.Full(TranslationResponses.Pino)}, on the left, standing. " +
+            $"{TranslationResponses.Full(TranslationResponses.Briciola)}, on the right, sitting, a garden, " +
+            "gray flowers, dim evening light",
             _generator.Calls[0].Prompt);
         Assert.Equal("an empty meadow", _generator.Calls[1].Prompt);
     }
 
     [Fact]
-    public async Task ProcessNext_CharactersOfTheCatalogThatAreNotInTheScene_AreNotInThePrompt()
+    public async Task ProcessNext_GroupsObjectsAndInteractions_AreComposedOnceEach()
+    {
+        await SeedJobAsync(sceneCount: 1);
+        _text.Responder = null;
+        _text.Response = TranslationResponses.Json(
+            new[]
+            {
+                new SceneSpec(1, "a pond",
+                    new[] { Act("s1", "standing") },
+                    Groups: new[] { new GroupSpec("g1", "ducklings", "three", new[] { "yellow fluff" }, Action: "following") },
+                    Objects: new[] { new ObjectSpec("o1", "basket", new[] { "woven straw", "red ribbon" }) },
+                    Interactions: new[] { new InteractionSpec("s1", new[] { "o1" }, "{s1} guards the {o1}") })
+            },
+            TranslationResponses.Pino);
+
+        await _runner.ProcessNextAsync();
+
+        Assert.Equal(
+            $"{Pigeon}, standing. three ducklings, yellow fluff, following, pigeon guards the basket, " +
+            "basket, woven straw, red ribbon, a pond",
+            Assert.Single(_generator.Calls).Prompt);
+    }
+
+    [Fact]
+    public async Task ProcessNext_InvalidTranslationIsRetriedOnceWithTheSpecificErrors()
+    {
+        await SeedJobAsync(sceneCount: 1);
+        var calls = 0;
+        _text.Responder = (_, user) =>
+        {
+            calls++;
+            return calls == 1
+                ? TranslationResponses.Json(
+                    new[] { new SceneSpec(1, "a sky", new[] { Act("s9", "flying") }) }, TranslationResponses.Pino)
+                : TranslationResponses.ForPrompt(user);
+        };
+
+        await _runner.ProcessNextAsync();
+
+        Assert.Equal(2, _text.Calls);
+        Assert.Contains("s9", _text.LastUserPrompt);
+        Assert.Single(_generator.Calls);
+    }
+
+    [Fact]
+    public async Task ProcessNext_SubjectsOfTheCatalogThatAreNotInTheScene_AreNotInThePrompt()
     {
         await SeedJobAsync(sceneCount: 2);
         _text.Responder = null;
         _text.Response = TranslationResponses.Json(
             new[]
             {
-                new SceneSpec(1, "the pigeon flies", new[] { "Pino" }),
-                new SceneSpec(2, "the rabbit waves", new[] { "Briciola" })
+                new SceneSpec(1, "a sky", new[] { Act("s1", "flying") }),
+                new SceneSpec(2, "a field", new[] { Act("s2", "waving") })
             },
-            ("Pino", "small pigeon, pearl-grey feathers"), ("Briciola", "cream rabbit, blue bow"));
+            TranslationResponses.Pino, TranslationResponses.Briciola);
 
         await _runner.ProcessNextAsync();
 
-        Assert.Equal("small pigeon, pearl-grey feathers, the pigeon flies", _generator.Calls[0].Prompt);
-        Assert.Equal("cream rabbit, blue bow, the rabbit waves", _generator.Calls[1].Prompt);
+        Assert.Equal($"{TranslationResponses.Full(TranslationResponses.Pino)}, flying, a sky", _generator.Calls[0].Prompt);
+        Assert.Equal($"{TranslationResponses.Full(TranslationResponses.Briciola)}, waving, a field", _generator.Calls[1].Prompt);
     }
 
     [Fact]
-    public async Task ProcessNext_SceneWithThreeCharacters_UsesConciseDescriptions()
+    public async Task ProcessNext_SceneWithThreeSubjects_UsesShortFormsThatKeepTheIdentifyingFeatures()
     {
         await SeedJobAsync(sceneCount: 1);
+        var fox = new SubjectSpec("f1", "Foxy", "fox", "white tail", "green scarf", "black ears", "amber eyes");
+        var whale = new SubjectSpec("w1", "Willy", "whale", "white belly", "small eye", "long fin", "blue skin");
+        var mouse = new SubjectSpec("m1", "Mimi", "mouse", "round ears", "tiny hat", "long tail", "grey fur");
         _text.Responder = null;
         _text.Response = TranslationResponses.Json(
-            new[] { new SceneSpec(1, "they meet", new[] { "A", "B", "C" }) },
-            ("A", "red fox, white tail, green scarf, black ears"),
-            ("B", "blue whale, white belly, small eye, long fin"),
-            ("C", "grey mouse, round ears, tiny hat, long tail"));
+            new[]
+            {
+                new SceneSpec(1, "a street",
+                    new[] { Act("f1", "left"), Act("w1", "middle"), Act("m1", "right") }, "three subjects in a row")
+            },
+            fox, whale, mouse);
 
         await _runner.ProcessNextAsync();
 
         Assert.Equal(
-            "red fox, white tail, green scarf. blue whale, white belly, small eye. grey mouse, round ears, tiny hat, they meet",
+            $"three subjects in a row, {TranslationResponses.Short(fox)}, left. {TranslationResponses.Short(whale)}, middle. " +
+            $"{TranslationResponses.Short(mouse)}, right, a street",
             Assert.Single(_generator.Calls).Prompt);
+        Assert.DoesNotContain("amber eyes", Assert.Single(_generator.Calls).Prompt);
     }
 
     [Fact]
-    public async Task ProcessNext_SceneColorsAndLighting_ReplaceTheProfilePaletteAndLighting()
+    public async Task ProcessNext_SceneAvoid_GoesToTheNegativePromptOnly()
     {
-        await SeedJobAsync(sceneCount: 1, withProfile: true);
+        await SeedJobAsync(sceneCount: 1, sourceText: "una strada tranquilla, senza folla");
         _text.Responder = null;
         _text.Response = TranslationResponses.Json(
-            new[] { new SceneSpec(1, "stands in a garden", new[] { "Pino" }, "completely gray garden", "dim evening light") },
-            ("Pino", "small pigeon, pearl-grey feathers"));
+            new[] { new SceneSpec(1, "a quiet street", Avoid: new[] { new AvoidSpec("crowds", "senza folla") }) });
+
+        await _runner.ProcessNextAsync();
+
+        var call = Assert.Single(_generator.Calls);
+        Assert.DoesNotContain("crowds", call.Prompt);
+        Assert.Equal($"{_options.NegativePrompt}, crowds", call.NegativePrompt);
+    }
+
+    [Fact]
+    public async Task ProcessNext_ScenePaletteAndLighting_ReplaceTheProfilePaletteAndLighting()
+    {
+        await SeedJobAsync(sceneCount: 1, withProfile: true, sourceText: "fiori grigi, luce serale");
+        _text.Responder = null;
+        _text.Response = TranslationResponses.Json(
+            new[]
+            {
+                new SceneSpec(1, "a garden", new[] { Act("s1", "standing") },
+                    Palette: new EvidenceSpec("gray flowers", "fiori grigi"),
+                    Lighting: new EvidenceSpec("dim evening light", "luce serale"))
+            },
+            TranslationResponses.Pino);
 
         await _runner.ProcessNextAsync();
 
         var prompt = Assert.Single(_generator.Calls).Prompt;
         Assert.Equal(
-            "small pigeon, pearl-grey feathers, stands in a garden, completely gray garden, dim evening light, " +
-            "watercolor illustration, soft brush",
+            $"{Pigeon}, standing, a garden, gray flowers, dim evening light, watercolor illustration, soft brush",
             prompt);
         Assert.DoesNotContain("pastel palette", prompt);
         Assert.DoesNotContain("warm light", prompt);
@@ -412,14 +498,13 @@ public sealed class JobRunnerImageTests : IDisposable
         await SeedJobAsync(sceneCount: 1, withProfile: true);
         _text.Responder = null;
         _text.Response = TranslationResponses.Json(
-            new[] { new SceneSpec(1, "stands in a garden", new[] { "Pino" }) },
-            ("Pino", "small pigeon, pearl-grey feathers"));
+            new[] { new SceneSpec(1, "a garden", new[] { Act("s1", "standing") }) },
+            TranslationResponses.Pino);
 
         await _runner.ProcessNextAsync();
 
         Assert.Equal(
-            "small pigeon, pearl-grey feathers, stands in a garden, pastel palette, warm light, " +
-            "watercolor illustration, soft brush",
+            $"{Pigeon}, standing, a garden, pastel palette, warm light, watercolor illustration, soft brush",
             Assert.Single(_generator.Calls).Prompt);
     }
 
@@ -428,14 +513,14 @@ public sealed class JobRunnerImageTests : IDisposable
     {
         var (_, scriptId) = await SeedJobAsync(sceneCount: 1);
         var path = _options.TranslationPathFor(scriptId);
-        const string legacy = """{ "version": 1, "promptVersion": 1, "scriptId": 1, "sourceFingerprint": "x", "characters": [], "scenes": [] }""";
+        const string legacy = """{ "version": 2, "promptVersion": 2, "scriptId": 1, "sourceFingerprint": "x", "characters": [], "scenes": [] }""";
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, legacy);
 
         await _runner.ProcessNextAsync();
 
         Assert.Equal(1, _text.Calls); // il file del formato precedente non è riutilizzabile
-        Assert.Equal(2, (await _provider.GetRequiredService<SceneTranslationStore>().ReadAsync(scriptId))!.Version);
+        Assert.Equal(4, (await _provider.GetRequiredService<SceneTranslationStore>().ReadAsync(scriptId))!.Version);
     }
 
     [Fact]
@@ -446,7 +531,7 @@ public sealed class JobRunnerImageTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(imagePath)!);
         await File.WriteAllBytesAsync(imagePath, ValidPng(fill: 4));
         var path = _options.TranslationPathFor(scriptId);
-        const string legacy = """{ "version": 1, "promptVersion": 1, "scriptId": 1 }""";
+        const string legacy = """{ "version": 2, "promptVersion": 2, "scriptId": 1 }""";
         await File.WriteAllTextAsync(path, legacy);
 
         await _runner.ProcessNextAsync();
@@ -489,7 +574,7 @@ public sealed class JobRunnerImageTests : IDisposable
         Assert.Equal(1, _unloader.Calls);
         Assert.Equal(4, _generator.Calls.Count); // scena 1 + scena 2 (fallita) nel primo job; scene 2 e 3 nel secondo
         Assert.True(File.Exists(_options.OutputPathFor(scriptId, 3)));
-        Assert.Equal($"{Pigeon}, English 3", _generator.Calls[^1].Prompt);
+        Assert.Equal(Unit(3), _generator.Calls[^1].Prompt);
     }
 
     [Fact]
@@ -589,7 +674,9 @@ public sealed class JobRunnerImageTests : IDisposable
         return signature.Concat(Enumerable.Repeat(fill, 16)).Concat(trailer).ToArray();
     }
 
-    private async Task<(PipelineJob Job, int ScriptId)> SeedJobAsync(int sceneCount, bool withProfile = false)
+    // sourceText, se presente, viene aggiunto a ogni descrizione originale: serve a fornire le citazioni delle evidenze.
+    private async Task<(PipelineJob Job, int ScriptId)> SeedJobAsync(
+        int sceneCount, bool withProfile = false, string? sourceText = null)
     {
         using var scope = _provider.CreateScope();
         var sp = scope.ServiceProvider;
@@ -602,7 +689,8 @@ public sealed class JobRunnerImageTests : IDisposable
         await ideas.SetStatusAsync(idea.Id, IdeaStatus.Approved);
 
         var scenes = Enumerable.Range(1, sceneCount)
-            .Select(i => new SceneInput($"Narrazione {i}", $"Visuale {i}", 5))
+            .Select(i => new SceneInput(
+                $"Narrazione {i}", sourceText is null ? $"Visuale {i}" : $"Visuale {i}. {sourceText}", 5))
             .ToList();
 
         var scripts = sp.GetRequiredService<ScriptService>();

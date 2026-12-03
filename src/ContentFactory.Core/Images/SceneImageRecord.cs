@@ -25,7 +25,9 @@ public sealed record SceneImageRecord(
     DateTime GeneratedAtUtc,
     long ImageLength,
     DateTime ImageLastWriteUtc,
-    string? EnglishDescription = null)
+    string? EnglishDescription = null,
+    int? EstimatedTokens = null,
+    int? EstimatedSceneTokens = null)
 {
     /// <summary>Versione del formato del file: un file di versione diversa non viene considerato valido.</summary>
     public const int CurrentVersion = 1;

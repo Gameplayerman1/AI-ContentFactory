@@ -62,7 +62,7 @@ public class SceneTranslationService
             script.Id,
             SceneTranslationFingerprint.Compute(scenes),
             _timeProvider.GetUtcNow().UtcDateTime,
-            translation.Characters,
+            translation.Subjects,
             scenes
                 .Select(s =>
                 {
@@ -71,10 +71,15 @@ public class SceneTranslationService
                     return new SceneTranslationEntry(
                         s.Order,
                         SceneTranslationFingerprint.DescriptionHash(s.Description),
-                        translated.Characters,
-                        translated.Description,
-                        translated.Colors,
-                        translated.Lighting);
+                        translated.Framing,
+                        translated.Subjects,
+                        translated.Groups,
+                        translated.Objects,
+                        translated.Interactions,
+                        translated.Environment,
+                        translated.Palette,
+                        translated.Lighting,
+                        translated.Avoid);
                 })
                 .ToList());
 

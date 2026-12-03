@@ -166,8 +166,9 @@ public class SceneImageFingerprintTests
     [Fact]
     public void PipelineVersion_IsPartOfTheContract()
     {
-        // 3: il prompt è composto dai campi strutturati della scena (1 = descrizione originale, 2 = descrizione inglese unica).
-        Assert.Equal(3, SceneImageFingerprint.PipelineVersion);
+        // 5: schema di traduzione v4 con catalogo a ID, gruppi, oggetti, interazioni ed evidenze (1 = descrizione
+        // originale, 2 = descrizione inglese unica, 3 = campi strutturati con personaggi, 4 = soggetti generici).
+        Assert.Equal(5, SceneImageFingerprint.PipelineVersion);
         Assert.Equal(1, SceneImageRecord.CurrentVersion);
     }
 }

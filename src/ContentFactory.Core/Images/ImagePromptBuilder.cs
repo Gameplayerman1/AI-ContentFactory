@@ -4,17 +4,35 @@ namespace ContentFactory.Core.Images;
 
 /// <summary>Prompt positivo e negativo effettivamente inviati al generatore di immagini.</summary>
 /// <param name="SceneText">
-/// Parte del prompt positivo che descrive la scena (personaggi, azioni e ambiente, colori, illuminazione),
-/// senza stile e tecnica: è la "descrizione inglese effettivamente usata", registrata nei metadati.
+/// Parte del prompt positivo che descrive la scena (inquadratura, soggetti, gruppi, relazioni, oggetti, ambiente,
+/// colori, illuminazione), senza stile e tecnica: è la "descrizione inglese effettivamente usata", registrata nei metadati.
 /// </param>
-public sealed record ImagePrompt(string Positive, string Negative, string? SceneText = null);
+/// <param name="EstimatedSceneTokens">Stima dei token della parte di scena (vedi <see cref="PromptTokenEstimator"/>).</param>
+/// <param name="EstimatedTokens">Stima dei token dell'intero prompt positivo.</param>
+public sealed record ImagePrompt(
+    string Positive, string Negative, string? SceneText = null, int EstimatedSceneTokens = 0, int EstimatedTokens = 0);
 
 /// <summary>
-/// Contenuto strutturato di una scena (traduzione v2) già risolto: i personaggi presenti con la loro descrizione
-/// canonica, azioni e ambiente, colori e illuminazione richiesti dalla scena (stringhe vuote se non specificati).
+/// Elemento della scena già risolto (soggetto del catalogo, gruppo o oggetto): categoria, tratti ordinati per
+/// importanza, posizione e azione propria. <paramref name="Count"/> vale solo per i gruppi.
+/// </summary>
+public sealed record PromptEntity(
+    string Id, string Ref, IReadOnlyList<string> Traits, string Position = "", string Action = "", string Count = "");
+
+/// <summary>
+/// Contenuto strutturato di una scena (traduzione v4) già risolto. Le interazioni sono già rese con i <c>ref</c>
+/// al posto dei segnaposto. Stringhe e liste vuote = non specificato.
 /// </summary>
 public sealed record ImageSceneContent(
-    IReadOnlyList<CharacterDescription> Characters, string Description, string Colors, string Lighting);
+    string Framing,
+    IReadOnlyList<PromptEntity> Subjects,
+    IReadOnlyList<PromptEntity> Groups,
+    IReadOnlyList<PromptEntity> Objects,
+    IReadOnlyList<string> Interactions,
+    string Environment,
+    string Palette,
+    string Lighting,
+    IReadOnlyList<string> Avoid);
 
 /// <summary>
 /// Compone i prompt di un'immagine di scena in modo deterministico. Funzione pura e generica: il contenuto arriva dalla
@@ -22,26 +40,25 @@ public sealed record ImageSceneContent(
 /// Nessuna regola specifica per nicchie, pubblici o stili; nessuna parola aggiunta dal builder.
 /// </summary>
 /// <remarks>
-/// Ordine del prompt positivo: personaggi della scena; azioni e ambiente; colori; illuminazione; Style; Technique;
-/// suffisso. Il contenuto della scena viene per primo perché ComfyUI divide il prompt in blocchi da 77 token e i primi
-/// pesano di più. Colori e illuminazione della scena hanno priorità assoluta: Palette e Lighting del profilo sono solo
-/// valori predefiniti, usati al posto dei campi della scena quando questi sono vuoti.
+/// Ordine del prompt positivo: inquadratura; soggetti e gruppi (ciascuno in un'unità con categoria, tratti, posizione e
+/// azione, così aspetto e azione restano legati); relazioni, ciascuna una sola volta; oggetti; ambiente; schema di colori
+/// della scena (altrimenti la Palette del profilo); illuminazione della scena (altrimenti quella del profilo); Style;
+/// Technique; suffisso. Con molti soggetti o quando la scena supera il budget indicativo di token si usano le forme
+/// brevi (categoria + primi tratti, già ordinati per importanza); nessun contenuto viene mai scartato per rispettare il
+/// budget: l'eventuale superamento è solo registrato nella stima dei token. Le esclusioni vanno nel negative prompt.
 /// </remarks>
 public static class ImagePromptBuilder
 {
-    /// <summary>Da questo numero di personaggi in una scena si usano descrizioni concise.</summary>
+    /// <summary>Da questo numero di soggetti e gruppi in una scena si usano le forme brevi.</summary>
     public const int CrowdedSceneThreshold = 3;
 
-    /// <summary>Descrizione concisa: si tengono i primi tag (specie e tratti più distintivi, come ordinati nel catalogo).</summary>
-    public const int CrowdedMaxTags = 3;
-
-    /// <summary>Descrizione concisa senza virgole: si tengono le prime parole.</summary>
-    public const int CrowdedMaxWordsWithoutTags = 12;
+    /// <summary>Budget indicativo (token stimati) della parte di scena del prompt positivo.</summary>
+    public const int SceneTokenBudget = 75;
 
     private const string Separator = ", ";
 
-    // Un punto tra un personaggio e l'altro tiene separate le caratteristiche fisiche di ciascuno.
-    private const string CharacterSeparator = ". ";
+    // Un punto tra un'unità e l'altra tiene separati aspetto e azione di ciascuna.
+    private const string UnitSeparator = ". ";
 
     private static readonly char[] TrailingPunctuation = { ' ', '.', ',', ';', ':' };
 
@@ -56,67 +73,123 @@ public static class ImagePromptBuilder
     {
         ArgumentNullException.ThrowIfNull(scene);
 
-        var characters = CharacterBlock(scene.Characters);
-        var description = Clean(scene.Description);
+        var subjects = Valid(scene.Subjects);
+        var groups = Valid(scene.Groups);
+        var objects = Valid(scene.Objects);
+        var interactions = (scene.Interactions ?? Array.Empty<string>())
+            .Select(Clean).Where(i => i.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var framing = Clean(scene.Framing);
+        var environment = Clean(scene.Environment);
 
-        if (characters.Length == 0 && description.Length == 0)
+        if (subjects.Count + groups.Count + objects.Count == 0 && environment.Length == 0 && framing.Length == 0)
         {
-            throw new ArgumentException("La scena non ha né personaggi né descrizione.", nameof(scene));
+            throw new ArgumentException(
+                "La scena non ha né soggetti, gruppi, oggetti, ambiente né inquadratura.", nameof(scene));
         }
 
         // Colori e luce della scena vincono sempre; il profilo fornisce solo i valori predefiniti.
-        var colors = FirstNonBlank(scene.Colors, visual?.Palette);
+        var palette = FirstNonBlank(scene.Palette, visual?.Palette);
         var lighting = FirstNonBlank(scene.Lighting, visual?.Lighting);
 
-        var sceneSegments = Distinct(new[] { characters, description, colors, lighting });
-        var styleSegments = new[] { visual?.Style, visual?.Technique, styleSuffix }.Select(Clean);
+        var crowded = subjects.Count + groups.Count >= CrowdedSceneThreshold;
+        var sceneSegments = Compose(framing, subjects, groups, interactions, objects, environment, palette, lighting, crowded);
 
-        var sceneText = string.Join(Separator, sceneSegments);
-        var positive = string.Join(Separator, Distinct(sceneSegments.Concat(styleSegments)));
-
-        var profileNegative = Clean(visual?.NegativePrompt);
-        var negative = profileNegative.Length > 0 ? profileNegative : Clean(defaultNegativePrompt);
-
-        return new ImagePrompt(positive, negative, sceneText);
-    }
-
-    // Descrizioni canoniche dei personaggi presenti, verbatim e separate; concise da tre personaggi in su.
-    private static string CharacterBlock(IReadOnlyList<CharacterDescription> characters)
-    {
-        var distinct = (characters ?? Array.Empty<CharacterDescription>())
-            .Where(c => c is not null && Clean(c.Description).Length > 0)
-            .DistinctBy(c => c.Name?.Trim() ?? string.Empty, StringComparer.OrdinalIgnoreCase)
-            .Select(c => Clean(c.Description))
-            .ToList();
-
-        if (distinct.Count >= CrowdedSceneThreshold)
+        // Troppo lunga con le forme complete: si passa a quelle brevi, ma solo se così si accorcia davvero.
+        if (!crowded && subjects.Count + groups.Count > 0
+            && PromptTokenEstimator.Estimate(string.Join(Separator, sceneSegments)) > SceneTokenBudget)
         {
-            distinct = distinct.Select(Compact).ToList();
-        }
-
-        return string.Join(CharacterSeparator, distinct);
-    }
-
-    // Prefisso della descrizione canonica (mai riscritta): specie e primi tratti distintivi.
-    private static string Compact(string description)
-    {
-        var tags = description.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-        if (tags.Length > CrowdedMaxTags)
-        {
-            return string.Join(Separator, tags.Take(CrowdedMaxTags));
-        }
-
-        if (tags.Length <= 1)
-        {
-            var words = description.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (words.Length > CrowdedMaxWordsWithoutTags)
+            var shortened = Compose(framing, subjects, groups, interactions, objects, environment, palette, lighting, true);
+            if (PromptTokenEstimator.Estimate(string.Join(Separator, shortened))
+                < PromptTokenEstimator.Estimate(string.Join(Separator, sceneSegments)))
             {
-                return string.Join(' ', words.Take(CrowdedMaxWordsWithoutTags));
+                sceneSegments = shortened;
             }
         }
 
-        return description;
+        var sceneText = string.Join(Separator, sceneSegments);
+        var styleSegments = new[] { visual?.Style, visual?.Technique, styleSuffix }.Select(Clean);
+        var positive = string.Join(Separator, Distinct(sceneSegments.Concat(styleSegments)));
+
+        var profileNegative = Clean(visual?.NegativePrompt);
+        var negative = BuildNegative(
+            profileNegative.Length > 0 ? profileNegative : Clean(defaultNegativePrompt), scene.Avoid);
+
+        return new ImagePrompt(
+            positive, negative, sceneText,
+            PromptTokenEstimator.Estimate(sceneText), PromptTokenEstimator.Estimate(positive));
+    }
+
+    // Elementi con categoria, senza ripetizioni dello stesso id.
+    private static List<PromptEntity> Valid(IReadOnlyList<PromptEntity>? entities)
+        => (entities ?? Array.Empty<PromptEntity>())
+            .Where(e => e is not null && Clean(e.Ref).Length > 0)
+            .DistinctBy(e => e.Id?.Trim() ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    // Segmenti della parte di scena, senza vuoti né ripetizioni.
+    private static List<string> Compose(
+        string framing, IReadOnlyList<PromptEntity> subjects, IReadOnlyList<PromptEntity> groups,
+        IReadOnlyList<string> interactions, IReadOnlyList<PromptEntity> objects, string environment,
+        string palette, string lighting, bool useShort)
+    {
+        var characters = subjects.Select(s => Unit(s, useShort))
+            .Concat(groups.Select(g => Unit(g, useShort)))
+            .Where(u => u.Length > 0);
+
+        // Gli oggetti restano sempre completi: sono pochi e le loro caratteristiche non vanno perse.
+        var things = objects.Select(o => Unit(o, useShort: false)).Where(u => u.Length > 0);
+
+        var segments = new List<string> { framing, string.Join(UnitSeparator, characters) };
+        segments.AddRange(interactions);
+        segments.Add(string.Join(UnitSeparator, things));
+        segments.Add(environment);
+        segments.Add(palette);
+        segments.Add(lighting);
+
+        return Distinct(segments);
+    }
+
+    // Categoria (con la quantità, per i gruppi), tratti, posizione e azione nella stessa unità.
+    private static string Unit(PromptEntity entity, bool useShort)
+    {
+        var count = Clean(entity.Count);
+        var head = count.Length > 0 ? $"{count} {Clean(entity.Ref)}" : Clean(entity.Ref);
+
+        var parts = new List<string> { head };
+        parts.AddRange(SubjectForms.TraitsFor(entity.Traits, useShort).Select(Clean));
+        parts.Add(Clean(entity.Position));
+        parts.Add(Clean(entity.Action));
+
+        return string.Join(Separator, parts.Where(p => p.Length > 0));
+    }
+
+    // Negative del profilo (o predefinito) più le esclusioni della scena non già contenute, al massimo 3.
+    private static string BuildNegative(string baseNegative, IReadOnlyList<string>? avoid)
+    {
+        var parts = new List<string>();
+        if (baseNegative.Length > 0)
+        {
+            parts.Add(baseNegative);
+        }
+
+        // Si confrontano i termini interi (separati da virgola), non le sottostringhe: "car" non è in "scary".
+        var existing = baseNegative
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var term in (avoid ?? Array.Empty<string>())
+                     .Select(Clean)
+                     .Where(t => t.Length > 0)
+                     .Distinct(StringComparer.OrdinalIgnoreCase)
+                     .Take(SceneDescriptionTranslationPrompt.MaxAvoidTerms))
+        {
+            if (!existing.Contains(term))
+            {
+                parts.Add(term);
+            }
+        }
+
+        return string.Join(Separator, parts);
     }
 
     private static string FirstNonBlank(string? preferred, string? fallback)

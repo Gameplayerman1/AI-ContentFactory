@@ -6,8 +6,24 @@ public class SceneTranslationFingerprintTests
 {
     private static readonly DateTime Now = new(2026, 6, 1, 10, 0, 0, DateTimeKind.Utc);
 
+    private static readonly SubjectDescription Pino = new(
+        "s1", "Pino", "pigeon", new[] { "peach beak", "pearl-grey feathers", "lilac chest", "amber eyes" });
+
+    private static readonly SubjectDescription Briciola = new(
+        "s2", "Briciola", "rabbit", new[] { "long upright ears", "cream coat", "blue bow" });
+
     private static IReadOnlyList<SceneDescriptionInput> Scenes(params string[] descriptions)
         => descriptions.Select((d, i) => new SceneDescriptionInput(i + 1, d)).ToList();
+
+    private static SceneTranslationEntry Entry(
+        int order, string hash, string environment = "", IReadOnlyList<SceneSubjectEntry>? subjects = null,
+        IReadOnlyList<SceneGroup>? groups = null, IReadOnlyList<SceneObject>? objects = null,
+        IReadOnlyList<SceneInteraction>? interactions = null, string framing = "", string palette = "",
+        string lighting = "", IReadOnlyList<string>? avoid = null)
+        => new(
+            order, hash, framing, subjects ?? Array.Empty<SceneSubjectEntry>(), groups ?? Array.Empty<SceneGroup>(),
+            objects ?? Array.Empty<SceneObject>(), interactions ?? Array.Empty<SceneInteraction>(), environment,
+            palette, lighting, avoid ?? Array.Empty<string>());
 
     private static SceneTranslationFile FileFor(
         IReadOnlyList<SceneDescriptionInput> scenes, int scriptId = 1,
@@ -18,14 +34,10 @@ public class SceneTranslationFingerprintTests
             scriptId,
             fingerprint ?? SceneTranslationFingerprint.Compute(scenes),
             Now,
-            new[]
-            {
-                new CharacterDescription("Pino", "small pigeon, pearl-grey feathers"),
-                new CharacterDescription("Briciola", "cream rabbit, blue bow")
-            },
-            scenes.Select(s => new SceneTranslationEntry(
-                s.Order, SceneTranslationFingerprint.DescriptionHash(s.Description),
-                new[] { "Pino" }, $"English {s.Order}", string.Empty, string.Empty)).ToList());
+            new[] { Pino, Briciola },
+            scenes.Select(s => Entry(
+                s.Order, SceneTranslationFingerprint.DescriptionHash(s.Description), $"English {s.Order}",
+                new[] { new SceneSubjectEntry("s1", "", $"action {s.Order}") })).ToList());
 
     // ---- Impronta ----
 
@@ -113,15 +125,16 @@ public class SceneTranslationFingerprintTests
     }
 
     [Fact]
-    public void IsReusable_FormerFormatOrPromptVersion_IsNotReused()
+    public void IsReusable_FormerFormatsOrPromptVersions_AreNotReused()
     {
         var scenes = Scenes("uno");
 
-        // Il formato 1 e le istruzioni 1 (una didascalia per scena) non sono riutilizzabili con lo schema v2.
-        Assert.False(SceneTranslationFingerprint.IsReusable(FileFor(scenes, version: 1), 1, scenes));
-        Assert.False(SceneTranslationFingerprint.IsReusable(FileFor(scenes, promptVersion: 1), 1, scenes));
-        Assert.False(SceneTranslationFingerprint.IsReusable(FileFor(scenes, version: 99), 1, scenes));
-        Assert.False(SceneTranslationFingerprint.IsReusable(FileFor(scenes, promptVersion: 99), 1, scenes));
+        // Le versioni 1, 2 e 3 (e qualsiasi altra) non sono riutilizzabili con lo schema v4.
+        foreach (var old in new[] { 1, 2, 3, 99 })
+        {
+            Assert.False(SceneTranslationFingerprint.IsReusable(FileFor(scenes, version: old), 1, scenes));
+            Assert.False(SceneTranslationFingerprint.IsReusable(FileFor(scenes, promptVersion: old), 1, scenes));
+        }
     }
 
     [Fact]
@@ -133,132 +146,211 @@ public class SceneTranslationFingerprintTests
     }
 
     [Fact]
-    public void IsReusable_EmptyDescriptionOrAlteredSourceHash_IsNotReused()
+    public void IsReusable_SceneWithNothingOrAlteredSourceHash_IsNotReused()
     {
         var scenes = Scenes("uno", "due");
         var file = FileFor(scenes);
 
-        var emptyDescription = file with
-        {
-            Scenes = new[] { file.Scenes[0], file.Scenes[1] with { Description = "  " } }
-        };
-        var wrongHash = file with
-        {
-            Scenes = new[] { file.Scenes[0], file.Scenes[1] with { SourceHash = "xxx" } }
-        };
+        var empty = file with { Scenes = new[] { file.Scenes[0], Entry(2, file.Scenes[1].SourceHash) } };
+        var wrongHash = file with { Scenes = new[] { file.Scenes[0], file.Scenes[1] with { SourceHash = "xxx" } } };
 
-        Assert.False(SceneTranslationFingerprint.IsReusable(emptyDescription, 1, scenes));
+        Assert.False(SceneTranslationFingerprint.IsReusable(empty, 1, scenes));
         Assert.False(SceneTranslationFingerprint.IsReusable(wrongHash, 1, scenes));
     }
 
     [Fact]
-    public void IsReusable_SceneCitingACharacterMissingFromTheCatalog_IsNotReused()
+    public void IsReusable_SceneCitingASubjectMissingFromTheCatalog_IsNotReused()
     {
         var scenes = Scenes("uno", "due");
         var file = FileFor(scenes);
         var tampered = file with
         {
-            Scenes = new[] { file.Scenes[0], file.Scenes[1] with { Characters = new[] { "Fantasma" } } }
+            Scenes = new[]
+            {
+                file.Scenes[0],
+                file.Scenes[1] with { Subjects = new[] { new SceneSubjectEntry("s9", "", "x") } }
+            }
         };
 
         Assert.False(SceneTranslationFingerprint.IsReusable(tampered, 1, scenes));
     }
 
     [Fact]
-    public void IsReusable_SceneWithoutCharacters_IsFine()
+    public void IsReusable_InteractionCitingAnElementOutsideTheScene_IsNotReused()
     {
         var scenes = Scenes("uno");
         var file = FileFor(scenes);
-        var noCharacters = file with { Scenes = new[] { file.Scenes[0] with { Characters = Array.Empty<string>() } } };
 
-        Assert.True(SceneTranslationFingerprint.IsReusable(noCharacters, 1, scenes));
+        var broken = file with
+        {
+            Scenes = new[]
+            {
+                file.Scenes[0] with { Interactions = new[] { new SceneInteraction("s1", new[] { "o9" }, "{s1} takes {o9}") } }
+            }
+        };
+        var brokenText = file with
+        {
+            Scenes = new[]
+            {
+                file.Scenes[0] with
+                {
+                    Objects = new[] { new SceneObject("o1", "cup", new[] { "red" }, "") },
+                    Interactions = new[] { new SceneInteraction("s1", new[] { "o1" }, "{s1} takes {o2}") }
+                }
+            }
+        };
+
+        Assert.False(SceneTranslationFingerprint.IsReusable(broken, 1, scenes));
+        Assert.False(SceneTranslationFingerprint.IsReusable(brokenText, 1, scenes));
     }
 
-    // ---- File: accesso e soggetto provvisorio ----
+    [Fact]
+    public void IsReusable_ConsistentInteraction_IsFine()
+    {
+        var scenes = Scenes("uno");
+        var file = FileFor(scenes);
+        var good = file with
+        {
+            Scenes = new[]
+            {
+                file.Scenes[0] with
+                {
+                    Objects = new[] { new SceneObject("o1", "cup", new[] { "red" }, "") },
+                    Interactions = new[] { new SceneInteraction("s1", new[] { "o1" }, "{s1} takes {o1}") }
+                }
+            }
+        };
+
+        Assert.True(SceneTranslationFingerprint.IsReusable(good, 1, scenes));
+    }
+
+    [Fact]
+    public void IsReusable_SceneWithOnlyEnvironment_OrOnlyAGroup_IsFine()
+    {
+        var scenes = Scenes("uno");
+        var hash = SceneTranslationFingerprint.DescriptionHash("uno");
+        var file = FileFor(scenes);
+
+        var environmentOnly = file with { Scenes = new[] { Entry(1, hash, "an empty meadow") } };
+        var groupOnly = file with
+        {
+            Scenes = new[] { Entry(1, hash, groups: new[] { new SceneGroup("g1", "people", "a crowd", Array.Empty<string>(), "", "") }) }
+        };
+
+        Assert.True(SceneTranslationFingerprint.IsReusable(environmentOnly, 1, scenes));
+        Assert.True(SceneTranslationFingerprint.IsReusable(groupOnly, 1, scenes));
+    }
+
+    // ---- File: accesso e contenuto per il prompt ----
 
     [Fact]
     public void SceneFor_ReturnsTheEntryOfAScene()
     {
         var file = FileFor(Scenes("uno", "due"));
 
-        Assert.Equal("English 2", file.SceneFor(2)!.Description);
+        Assert.Equal("English 2", file.SceneFor(2)!.Environment);
         Assert.Null(file.SceneFor(9));
     }
 
     [Fact]
-    public void CharacterDescriptionFor_IgnoresCase()
+    public void SubjectFor_FindsByIdIgnoringCase()
     {
         var file = FileFor(Scenes("uno"));
 
-        Assert.Equal("cream rabbit, blue bow", file.CharacterDescriptionFor("BRICIOLA"));
-        Assert.Null(file.CharacterDescriptionFor("Fantasma"));
+        Assert.Equal("rabbit", file.SubjectFor("S2")!.Ref);
+        Assert.Null(file.SubjectFor("s9"));
     }
 
     [Fact]
-    public void ImageContentFor_ReturnsOnlyTheCharactersOfTheSceneInTheOrderOfTheScene()
+    public void ImageContentFor_ResolvesSubjectsGroupsObjectsAndRendersInteractionsOnceWithRefs()
     {
         var file = FileFor(Scenes("uno")) with
         {
             Scenes = new[]
             {
-                new SceneTranslationEntry(
-                    1, "h", new[] { "Briciola", "Pino" }, "the rabbit and the pigeon talk in a garden.",
-                    "completely gray garden", "dim evening light.")
+                Entry(1, "h", "a garden",
+                    new[] { new SceneSubjectEntry("s2", "on the left", "sitting"), new SceneSubjectEntry("s1", "on the right", "standing") },
+                    new[] { new SceneGroup("g1", "people", "a crowd", new[] { "red hats" }, "behind", "cheering") },
+                    new[] { new SceneObject("o1", "flower", new[] { "gray petals" }, "between them") },
+                    new[] { new SceneInteraction("s2", new[] { "s1", "o1" }, "{s2} offers {o1} to {s1}") },
+                    "two subjects side by side", "gray tones", "dim evening light", new[] { "text" })
             }
         };
 
         var content = file.ImageContentFor(1)!;
 
-        Assert.Equal(new[] { "Briciola", "Pino" }, content.Characters.Select(c => c.Name).ToArray());
-        Assert.Equal("cream rabbit, blue bow", content.Characters[0].Description);
-        Assert.Equal("small pigeon, pearl-grey feathers", content.Characters[1].Description);
-        Assert.Equal("the rabbit and the pigeon talk in a garden.", content.Description);
-        Assert.Equal("completely gray garden", content.Colors);
-        Assert.Equal("dim evening light.", content.Lighting);
+        Assert.Equal(new[] { "s2", "s1" }, content.Subjects.Select(s => s.Id).ToArray());
+        Assert.Equal("rabbit", content.Subjects[0].Ref);
+        Assert.Equal(Briciola.Traits, content.Subjects[0].Traits);
+        Assert.Equal("sitting", content.Subjects[0].Action);
+        Assert.Equal("on the left", content.Subjects[0].Position);
+        var group = Assert.Single(content.Groups);
+        Assert.Equal(("people", "a crowd", "cheering"), (group.Ref, group.Count, group.Action));
+        var obj = Assert.Single(content.Objects);
+        Assert.Equal(("flower", "between them"), (obj.Ref, obj.Position));
+        Assert.Equal("rabbit offers flower to pigeon", Assert.Single(content.Interactions)); // nessuna descrizione fisica ripetuta
+        Assert.Equal("a garden", content.Environment);
+        Assert.Equal("two subjects side by side", content.Framing);
+        Assert.Equal("gray tones", content.Palette);
+        Assert.Equal("dim evening light", content.Lighting);
+        Assert.Equal(new[] { "text" }, content.Avoid);
     }
 
     [Fact]
-    public void ImageContentFor_CharactersNotInTheScene_AreExcludedEvenIfInTheCatalog()
+    public void ImageContentFor_SubjectsNotInTheScene_AreExcludedEvenIfInTheCatalog()
     {
         var file = FileFor(Scenes("uno")) with
         {
-            Scenes = new[]
-            {
-                new SceneTranslationEntry(1, "h", new[] { "Briciola" }, "the rabbit waves", "", "")
-            }
+            Scenes = new[] { Entry(1, "h", "a field", new[] { new SceneSubjectEntry("s2", "", "waves") }) }
         };
 
         var content = file.ImageContentFor(1)!;
         var prompt = ImagePromptBuilder.Build(content, null, null, null);
 
-        Assert.Equal("Briciola", Assert.Single(content.Characters).Name);
+        Assert.Equal("s2", Assert.Single(content.Subjects).Id);
         Assert.DoesNotContain("pigeon", prompt.Positive); // Pino è nel catalogo ma non nella scena
-        Assert.Contains("cream rabbit, blue bow", prompt.Positive);
+        Assert.Contains("rabbit, long upright ears, cream coat, blue bow", prompt.Positive);
     }
 
     [Fact]
-    public void ImageContentFor_SceneWithoutCharacters_HasNoCharacters()
+    public void ImageContentFor_SceneWithoutSubjects_HasNoSubjects()
     {
         var file = FileFor(Scenes("uno")) with
         {
-            Scenes = new[]
-            {
-                new SceneTranslationEntry(1, "h", Array.Empty<string>(), "an empty meadow at noon.", "", "")
-            }
+            Scenes = new[] { Entry(1, "h", "an empty meadow at noon") }
         };
 
-        Assert.Empty(file.ImageContentFor(1)!.Characters);
+        var content = file.ImageContentFor(1)!;
+
+        Assert.Empty(content.Subjects);
+        Assert.Empty(content.Interactions);
     }
 
     [Fact]
-    public void ImageContentFor_CopiesTheCanonicalDescriptionVerbatimInEverySceneWhereTheCharacterAppears()
+    public void ImageContentFor_CopiesTheCatalogTraitsVerbatimInEverySceneWhereTheSubjectAppears()
     {
         var file = FileFor(Scenes("uno", "due", "tre"));
 
         foreach (var order in new[] { 1, 2, 3 })
         {
-            Assert.Equal("small pigeon, pearl-grey feathers", Assert.Single(file.ImageContentFor(order)!.Characters).Description);
+            var subject = Assert.Single(file.ImageContentFor(order)!.Subjects);
+            Assert.Equal(Pino.Traits, subject.Traits);
         }
+    }
+
+    [Fact]
+    public void ImageContentFor_InteractionWithAnUnresolvablePlaceholder_IsSkippedNotRenderedHalfway()
+    {
+        var file = FileFor(Scenes("uno")) with
+        {
+            Scenes = new[]
+            {
+                Entry(1, "h", "a field", new[] { new SceneSubjectEntry("s1", "", "") },
+                    interactions: new[] { new SceneInteraction("s1", new[] { "s2" }, "{s1} greets {s2}") })
+            }
+        };
+
+        Assert.Empty(file.ImageContentFor(1)!.Interactions);
     }
 
     [Fact]
