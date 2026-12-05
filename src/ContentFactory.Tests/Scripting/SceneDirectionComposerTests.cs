@@ -2,274 +2,454 @@ using ContentFactory.Core.Scripting;
 
 namespace ContentFactory.Tests.Scripting;
 
+/// <summary>
+/// Composizione della descrizione visiva: inquadratura, soggetti nell'ordine di <c>present</c> (con i tratti del cast
+/// solo nella frase del loro soggetto), ambiente. L'evento non viene scritto, salvo come ripiego.
+/// </summary>
 public class SceneDirectionComposerTests
 {
-    private static CastMember Member(string name, params string[] traits) => new(name, traits);
+    private static readonly CastMember Lilli = new("Lilli", new[] { "piccolo piccione", "piume grigio-perla" });
+    private static readonly CastMember Pippo = new("Pippo", new[] { "coniglietto", "pelo crema." });
+    private static readonly CastMember Garden = new("Giardino", new[] { "aiuole fiorite", "vialetto di ghiaia" });
+    private static readonly CastMember[] Cast = { Lilli, Pippo, Garden };
 
-    private static DirectedScene Direction(
-        string ev = "", string shot = "", string composition = "", string setting = "")
-        => new(ev, shot, composition, setting);
+    private static readonly SceneShot MediumShot = SceneShot.FromModel("piano medio", "livello degli occhi", "frontale");
 
-    private static readonly CastMember[] Cast =
-    {
-        Member("Lilli", "piccolo piccione", "piume grigio-perla", "petto lilla"),
-        Member("Pippo", "coniglietto", "pelo color crema", "fiocco azzurro sulla testa")
-    };
+    private static DirectedScene Scene(
+        SceneShot? shot = null, string[]? present = null, SceneElement[]? elements = null, string setting = "",
+        string sceneEvent = "Evento della scena")
+        => new(sceneEvent, shot, present ?? Array.Empty<string>(), elements ?? Array.Empty<SceneElement>(), setting);
 
-    // ---- Composizione ----
+    private static SceneElement El(string subject, string? text) => new(subject, text);
+
+    // ---- Struttura ----
 
     [Fact]
-    public void Compose_UsesShotEventCompositionAndSettingInThatOrder()
+    public void Compose_ShotThenSubjectsThenSetting_WithTraitsOnlyInTheSubjectSentences()
     {
-        var text = SceneDirectionComposer.Compose(null, Direction(
-            ev: "Il portatore consegna il pacco", shot: "Campo medio laterale",
-            composition: "Il portatore a sinistra tende il pacco verso la porta a destra",
-            setting: "Un corridoio stretto con la porta in fondo"));
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            MediumShot,
+            new[] { "Lilli", "Pippo" },
+            new[]
+            {
+                El("Lilli", "ala protesa verso Pippo"),
+                El("Pippo", "guarda il fiore")
+            },
+            "Un prato aperto"));
 
         Assert.Equal(
-            "Campo medio laterale. Il portatore consegna il pacco. " +
-            "Il portatore a sinistra tende il pacco verso la porta a destra. Un corridoio stretto con la porta in fondo.",
+            "Piano medio, livello degli occhi, frontale. " +
+            "Lilli (piccolo piccione, piume grigio-perla) in primo piano, ala protesa verso Pippo. " +
+            "Pippo (coniglietto, pelo crema): guarda il fiore. " +
+            "Un prato aperto.",
             text);
     }
 
     [Fact]
-    public void Compose_AddsOnlyPunctuation_EveryWordComesFromTheModel()
+    public void Compose_TraitsAppearOnlyOnce_NeverInShotSettingOrOtherSubjectsText()
     {
-        var text = SceneDirectionComposer.Compose(null, Direction("evento uno", "campo due", "composizione tre", "ambiente quattro"));
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            MediumShot,
+            new[] { "Lilli" },
+            new[] { El("Lilli", "guarda Pippo nel Giardino") },
+            "Il Giardino è deserto"));
 
-        Assert.Equal("Campo due. Evento uno. Composizione tre. Ambiente quattro.", text);
+        Assert.Equal(1, Count(text, "piccolo piccione"));
+        Assert.DoesNotContain("coniglietto", text); // Pippo non è presente: nessun tratto
+        Assert.DoesNotContain("aiuole fiorite", text); // il luogo non è presente: nessun tratto
+        Assert.Contains("guarda Pippo nel Giardino", text); // il nome resta com'è scritto dal modello
+    }
+
+    // ---- Ordine di present ----
+
+    [Fact]
+    public void Compose_KeepsTheOrderOfPresent_RegardlessOfTheOrderOfTheElements()
+    {
+        // Gli elementi arrivano in ordine diverso da present: conta solo present.
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            null,
+            new[] { "Lilli", "Pippo", "Giardino" },
+            new[]
+            {
+                El("Giardino", "si estende"),
+                El("Pippo", "corre"),
+                El("Lilli", "vola")
+            }));
+
+        var lilli = text.IndexOf("Lilli (", StringComparison.Ordinal);
+        var pippo = text.IndexOf("Pippo (", StringComparison.Ordinal);
+        var garden = text.IndexOf("Giardino (", StringComparison.Ordinal);
+        Assert.True(lilli < pippo && pippo < garden);
     }
 
     [Fact]
-    public void Compose_NormalizesSpacesAndKeepsExistingPunctuation()
+    public void Compose_OrderFollowsPresent_NotTheOrderOfTheElementsInTheResponse()
     {
-        var text = SceneDirectionComposer.Compose(null, Direction(
-            ev: "  evento   con   spazi  ", shot: "Campo largo!", composition: "Frase uno. Frase due.", setting: "luogo…"));
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            null,
+            new[] { "Pippo", "Lilli" },
+            new[] { El("Lilli", "vola"), El("Pippo", "corre") }));
 
-        Assert.Equal("Campo largo! Evento con spazi. Frase uno. Frase due. Luogo…", text);
+        Assert.True(text.IndexOf("Pippo (", StringComparison.Ordinal) < text.IndexOf("Lilli (", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Compose_IdenticalSentencesAreWrittenOnce()
+    public void Compose_OnlyTheFirstPresentSubjectGetsADepth_OthersGetNone()
     {
-        var text = SceneDirectionComposer.Compose(null, Direction(ev: "La volpe corre.", composition: "la volpe corre"));
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            MediumShot,
+            new[] { "Lilli", "Pippo", "Giardino" },
+            new[] { El("Lilli", "stringe Pippo tra le ali"), El("Pippo", "abbraccia Lilli"), El("Giardino", "si estende") }));
 
-        Assert.Equal("La volpe corre.", text);
+        Assert.Equal(1, Count(text, "in primo piano"));
+        Assert.Contains("Lilli (piccolo piccione, piume grigio-perla) in primo piano, stringe Pippo tra le ali.", text);
+        Assert.Contains("Pippo (coniglietto, pelo crema): abbraccia Lilli.", text);
+        Assert.DoesNotContain("sullo sfondo", text);
+        Assert.DoesNotContain("a metà distanza", text);
+    }
+
+    [Theory]
+    [InlineData("veduta d'insieme")]
+    [InlineData("VEDUTA D’INSIEME")]
+    public void Compose_InAnOverviewShot_NoSubjectGetsADepth(string distance)
+    {
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            SceneShot.FromModel(distance, "dall'alto", "frontale"),
+            new[] { "Lilli", "Pippo" },
+            new[] { El("Lilli", "vola"), El("Pippo", "corre") }));
+
+        Assert.DoesNotContain("in primo piano", text);
+        Assert.Contains("Lilli (piccolo piccione, piume grigio-perla): vola.", text);
+        Assert.Contains("Pippo (coniglietto, pelo crema): corre.", text);
     }
 
     [Fact]
-    public void Compose_IsDeterministic()
+    public void Compose_WithoutAShot_TheFirstPresentSubjectStillGetsTheForeground()
     {
-        var scene = Direction("Lilli porge un fiore a Pippo", "Primo piano", "Lilli a sinistra, Pippo a destra", "Giardino");
-
-        Assert.Equal(SceneDirectionComposer.Compose(Cast, scene), SceneDirectionComposer.Compose(Cast, scene));
-    }
-
-    // ---- Identità del cast ----
-
-    [Fact]
-    public void Compose_AttachesTheCastTraitsAfterTheFirstMentionOfEachSubject()
-    {
-        var text = SceneDirectionComposer.Compose(Cast, Direction(
-            ev: "Lilli porge un fiore a Pippo",
-            shot: "Campo medio frontale",
-            composition: "Lilli è al centro con un'ala protesa, Pippo è a destra e guarda Lilli",
-            setting: "Giardino con un vialetto"));
+        var text = SceneDirectionComposer.Compose(
+            Cast, Scene(null, new[] { "Pippo", "Lilli" }, new[] { El("Pippo", "salta"), El("Lilli", "osserva") }));
 
         Assert.Equal(
-            "Campo medio frontale. " +
-            "Lilli (piccolo piccione, piume grigio-perla, petto lilla) porge un fiore a Pippo " +
-            "(coniglietto, pelo color crema, fiocco azzurro sulla testa). " +
-            "Lilli è al centro con un'ala protesa, Pippo è a destra e guarda Lilli. Giardino con un vialetto.",
+            "Pippo (coniglietto, pelo crema) in primo piano, salta. Lilli (piccolo piccione, piume grigio-perla): osserva.",
             text);
     }
 
     [Fact]
-    public void Compose_TheSameTraitsAppearInEverySceneWhereTheSubjectAppears()
+    public void Compose_PresentSubjectWithoutAnElement_StillGetsItsNameAndTraits_InItsPlaceInPresent()
     {
-        var scenes = new[]
-        {
-            Direction("Lilli vola sopra il giardino", composition: "Lilli in alto a sinistra"),
-            Direction("Pippo saluta", composition: "Pippo in primo piano"),
-            Direction("Lilli atterra accanto a Pippo", composition: "Lilli a destra")
-        };
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            MediumShot,
+            new[] { "Lilli", "Pippo", "Giardino" },
+            new[] { El("Lilli", "vola"), El("Giardino", "si estende") }));
 
-        var texts = SceneDirectionComposer.ComposeAll(Cast, scenes);
+        Assert.Equal(
+            "Piano medio, livello degli occhi, frontale. " +
+            "Lilli (piccolo piccione, piume grigio-perla) in primo piano, vola. " +
+            "Pippo (coniglietto, pelo crema). " +
+            "Giardino (aiuole fiorite, vialetto di ghiaia): si estende.",
+            text);
+    }
 
-        Assert.Contains("Lilli (piccolo piccione, piume grigio-perla, petto lilla)", texts[0]);
-        Assert.DoesNotContain("Lilli (", texts[1]);
-        Assert.Contains("Pippo (coniglietto, pelo color crema, fiocco azzurro sulla testa)", texts[1]);
-        Assert.Contains("Lilli (piccolo piccione, piume grigio-perla, petto lilla)", texts[2]);
-        Assert.Contains("Pippo (coniglietto, pelo color crema, fiocco azzurro sulla testa)", texts[2]);
+    // ---- Lato: non esiste più ----
+
+    [Fact]
+    public void Side_NoLongerExists_InTheElementsOrTheVocabulary()
+    {
+        Assert.Null(typeof(SceneElement).GetProperty("Side"));
+        Assert.Null(typeof(SceneDirectionVocabulary).GetField("Sides"));
+        Assert.Null(typeof(SceneElement).GetProperty("Depth"));
+        Assert.Equal(2, typeof(SceneElement).GetProperties().Length); // soggetto, testo
     }
 
     [Fact]
-    public void Compose_TraitsAreAttachedOnlyOncePerScene()
+    public void Compose_NeverWritesAnySideWords_UnlessTheModelPutThemInTheText()
     {
-        var text = SceneDirectionComposer.Compose(Cast, Direction(
-            ev: "Lilli guarda Lilli nello specchio", composition: "Lilli è al centro"));
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            MediumShot,
+            new[] { "Lilli", "Pippo" },
+            new[] { El("Lilli", "vola"), El("Pippo", "corre") },
+            "Prato"));
 
-        Assert.Single(System.Text.RegularExpressions.Regex.Matches(text, @"\(piccolo piccione"));
+        Assert.DoesNotContain("a sinistra", text);
+        Assert.DoesNotContain("a destra", text);
+        Assert.DoesNotContain("al centro", text);
+    }
+
+    // ---- Evento: pianificazione, non testo ----
+
+    [Fact]
+    public void Compose_DoesNotWriteTheEvent_WhenSubjectsAreDescribed()
+    {
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            MediumShot, new[] { "Lilli" }, new[] { El("Lilli", "vola") },
+            "Prato", sceneEvent: "EVENTO-DA-NON-SCRIVERE"));
+
+        Assert.DoesNotContain("EVENTO-DA-NON-SCRIVERE", text);
     }
 
     [Fact]
-    public void Compose_NameMatchingIgnoresCaseAndRespectsWordBoundaries()
+    public void Compose_WithoutAnySubject_FallsBackToTheEvent()
     {
-        var cast = new[] { Member("Sole", "disco giallo") };
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            MediumShot, Array.Empty<string>(), null, "Prato", sceneEvent: "Il sole tramonta sul prato"));
 
-        var text = SceneDirectionComposer.Compose(cast, Direction(
-            ev: "il solenne corteo passa", composition: "il sole tramonta dietro la collina"));
-
-        Assert.Contains("il solenne corteo", text, StringComparison.OrdinalIgnoreCase); // "Sole" non è dentro "solenne"
-        Assert.Contains("sole (disco giallo) tramonta", text);
+        Assert.Equal("Piano medio, livello degli occhi, frontale. Il sole tramonta sul prato. Prato.", text);
     }
 
     [Fact]
-    public void Compose_LongerNamePrevailsOverAnOverlappingShorterOne()
+    public void Compose_WithoutCast_FallsBackToTheEventAndSetting()
     {
-        var cast = new[] { Member("Luna", "sfera bianca"), Member("Luna Rossa", "barca a vela rossa") };
+        var text = SceneDirectionComposer.Compose(null, Scene(
+            MediumShot, new[] { "Chiunque" }, new[] { El("Chiunque", "x") }, "Officina",
+            sceneEvent: "il rullo spinge il foglio"));
 
-        var text = SceneDirectionComposer.Compose(cast, Direction(composition: "Luna Rossa naviga e Luna sorge"));
-
-        Assert.Equal("Luna Rossa (barca a vela rossa) naviga e Luna (sfera bianca) sorge.", text);
-    }
-
-    [Fact]
-    public void Compose_NamesWithRegexCharactersAreHandledLiterally()
-    {
-        var cast = new[] { Member("R2.D2 (v1)", "cilindro blu e bianco") };
-
-        var text = SceneDirectionComposer.Compose(cast, Direction(composition: "R2.D2 (v1) avanza, R2xD2 no"));
-
-        Assert.Equal("R2.D2 (v1) (cilindro blu e bianco) avanza, R2xD2 no.", text);
-    }
-
-    [Fact]
-    public void Compose_TraitsAreCleanedAndDeduplicatedButNeverTruncatedOrInvented()
-    {
-        var cast = new[] { Member("Atlas", " scocca bianca. ", "scocca bianca", "", "  antenna   corta ") };
-
-        var text = SceneDirectionComposer.Compose(cast, Direction(composition: "Atlas guarda a sinistra"));
-
-        Assert.Equal("Atlas (scocca bianca, antenna corta) guarda a sinistra.", text);
+        Assert.Equal("Piano medio, livello degli occhi, frontale. Il rullo spinge il foglio. Officina.", text);
     }
 
     // ---- Robustezza ----
 
     [Fact]
-    public void Compose_NameNotInTheText_AddsNothing()
+    public void Compose_UnknownOrNotPresentSubjects_AreDiscarded()
     {
-        var text = SceneDirectionComposer.Compose(Cast, Direction(ev: "Un cancello si apre", composition: "Il cancello è al centro"));
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            null,
+            new[] { "Lilli", "Sconosciuto" },
+            new[]
+            {
+                El("Sconosciuto", "SCARTATO-1"),
+                El("Pippo", "SCARTATO-2"), // nel cast ma non presente
+                El("Lilli", "vola")
+            }));
 
-        Assert.Equal("Un cancello si apre. Il cancello è al centro.", text);
+        Assert.Equal("Lilli (piccolo piccione, piume grigio-perla) in primo piano, vola.", text);
     }
 
     [Fact]
-    public void Compose_UnknownSubjectsStayAsWrittenWithoutLabelsOrInventedFeatures()
+    public void Compose_DuplicateElementsForTheSameSubject_KeepTheFirst()
     {
-        var text = SceneDirectionComposer.Compose(Cast, Direction(composition: "Una lanterna oscilla sopra Lilli"));
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            null, new[] { "Lilli", "lilli" },
+            new[] { El("Lilli", "prima"), El("LILLI", "seconda") }));
 
-        Assert.Equal("Una lanterna oscilla sopra Lilli (piccolo piccione, piume grigio-perla, petto lilla).", text);
+        Assert.Equal("Lilli (piccolo piccione, piume grigio-perla) in primo piano, prima.", text);
     }
 
     [Fact]
-    public void Compose_NullOrEmptyCast_ReturnsTheTextAsWritten()
+    public void Compose_SubjectNamesAreCaseInsensitive_AndWrittenAsInTheCast()
     {
-        var scene = Direction(composition: "Lilli saluta");
-
-        Assert.Equal("Lilli saluta.", SceneDirectionComposer.Compose(null, scene));
-        Assert.Equal("Lilli saluta.", SceneDirectionComposer.Compose(Array.Empty<CastMember>(), scene));
-    }
-
-    [Fact]
-    public void Compose_CastMembersWithoutNameOrTraits_AreIgnored()
-    {
-        var cast = new CastMember?[]
-        {
-            Member(""), Member("   ", "tratto"), Member("Vuoto"), new("Nullo", null!), null, Member("Lilli", "piccione")
-        };
-
-        var text = SceneDirectionComposer.Compose(cast!, Direction(composition: "Vuoto e Nullo e Lilli"));
-
-        Assert.Equal("Vuoto e Nullo e Lilli (piccione).", text);
-    }
-
-    [Fact]
-    public void Compose_DuplicateCastNames_FirstWins()
-    {
-        var cast = new[] { Member("Lilli", "primo"), Member("lilli", "secondo") };
-
-        Assert.Equal("Lilli (primo) saluta.", SceneDirectionComposer.Compose(cast, Direction(composition: "Lilli saluta")));
-    }
-
-    [Fact]
-    public void Compose_MissingFields_ComposesWhatIsThereWithoutEmptyLabels()
-    {
-        Assert.Equal("Solo evento.", SceneDirectionComposer.Compose(Cast, Direction(ev: "solo evento")));
-        Assert.Equal("Campo largo. Prato.", SceneDirectionComposer.Compose(Cast, Direction(shot: "campo largo", setting: "prato")));
-        Assert.Equal(string.Empty, SceneDirectionComposer.Compose(Cast, Direction()));
-        Assert.Equal(string.Empty, SceneDirectionComposer.Compose(Cast, Direction("  ", " ", "\t", "\n")));
-    }
-
-    [Fact]
-    public void Compose_NullFieldsInTheRecord_AreTreatedAsMissing()
-    {
-        var text = SceneDirectionComposer.Compose(Cast, new DirectedScene(null!, null!, "Lilli saluta", null!));
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            null, new[] { "  lilli " }, new[] { El("LILLI", "vola") }));
 
         Assert.StartsWith("Lilli (", text);
+        Assert.Contains("in primo piano, vola", text);
     }
 
     [Fact]
-    public void DirectedScene_IsEmpty_OnlyWhenEveryFieldIsBlank()
+    public void Compose_ShotWithInvalidValues_KeepsOnlyTheValidOnes()
     {
-        Assert.True(Direction().IsEmpty);
-        Assert.True(Direction(" ", "\t", "", " ").IsEmpty);
-        Assert.False(Direction(setting: "x").IsEmpty);
-        Assert.False(Direction(ev: "x").IsEmpty);
+        var shot = SceneShot.FromModel("campo lungo", "inventato", "alle spalle");
+
+        var text = SceneDirectionComposer.Compose(Cast, Scene(shot, new[] { "Lilli" }));
+
+        Assert.StartsWith("Campo lungo, alle spalle.", text);
+        Assert.Null(shot.Key); // incompleta: non conta per le inquadrature ripetute
     }
 
     [Fact]
-    public void Compose_NeverTruncates_EvenWhenVeryLong()
+    public void Compose_EmptyScene_IsEmptyText_AndIsEmptyIsTrue()
     {
-        var words = string.Join(" ", Enumerable.Range(1, 600).Select(i => $"parola{i}"));
+        var empty = new DirectedScene("", null, Array.Empty<string>(), Array.Empty<SceneElement>(), "");
 
-        var text = SceneDirectionComposer.Compose(Cast, Direction(composition: words));
+        Assert.True(empty.IsEmpty);
+        Assert.Equal(string.Empty, SceneDirectionComposer.Compose(Cast, empty));
+    }
+
+    [Fact]
+    public void Compose_CastWithBlankNamesOrNoTraits_IsHandledSafely()
+    {
+        var cast = new CastMember[] { new(" ", new[] { "x" }), new("Vuoto", Array.Empty<string>()), Lilli };
+
+        var text = SceneDirectionComposer.Compose(cast, Scene(
+            null, new[] { "Vuoto", "Lilli" },
+            new[] { El("Vuoto", "attende") }));
+
+        Assert.Equal(
+            "Vuoto in primo piano, attende. Lilli (piccolo piccione, piume grigio-perla).",
+            text);
+    }
+
+    [Fact]
+    public void Compose_DuplicateSentencesAreRemoved_IgnoringCase()
+    {
+        var text = SceneDirectionComposer.Compose(Cast, Scene(null, Array.Empty<string>(), null, "il sole tramonta", "Il sole tramonta"));
+
+        Assert.Equal("Il sole tramonta.", text);
+    }
+
+    [Fact]
+    public void Compose_SimilarButDistinctSentences_AreNeverRemoved()
+    {
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            null,
+            new[] { "Lilli", "Pippo" },
+            new[]
+            {
+                El("Lilli", "guarda verso Pippo, che guarda verso il fiore"),
+                El("Pippo", "guarda verso Lilli, che guarda verso il fiore")
+            }));
+
+        Assert.Contains("Lilli (", text);
+        Assert.Contains("Pippo (", text);
+    }
+
+    [Fact]
+    public void Compose_NeverTruncates_AndTextFollowsTheModel()
+    {
+        var longText = string.Join(" ", Enumerable.Range(1, 600).Select(i => $"gesto{i}"));
+
+        var text = SceneDirectionComposer.Compose(Cast, Scene(
+            null, new[] { "Lilli" }, new[] { El("Lilli", longText) }));
 
         Assert.True(text.Length > 2000);
-        Assert.Contains("parola600", text);
+        Assert.Contains("gesto600", text);
     }
 
     [Fact]
-    public void ComposeAll_KeepsTheOrderOfTheScenes()
+    public void Compose_WorksWithNonLatinNamesAndTextAndRegexCharacters()
     {
-        var texts = SceneDirectionComposer.ComposeAll(null, new[]
-        {
-            Direction(ev: "uno"), Direction(ev: "due"), Direction(ev: "tre")
-        });
+        var cast = new CastMember[] { new("東京 (駅)", new[] { "赤い屋根", "古い" }), new("A+B", new[] { "x" }) };
 
-        Assert.Equal(new[] { "Uno.", "Due.", "Tre." }, texts.ToArray());
+        var text = SceneDirectionComposer.Compose(cast, Scene(
+            null, new[] { "A+B", "東京 (駅)" },
+            new[]
+            {
+                El("東京 (駅)", "静かに立つ"),
+                El("A+B", "ruota")
+            }));
+
+        Assert.Equal(
+            "A+B (x) in primo piano, ruota. 東京 (駅) (赤い屋根, 古い): 静かに立つ.",
+            text);
     }
 
-    // ---- Genericità ----
+    [Fact]
+    public void ComposeAll_ComposesEveryScene_AndIsDeterministic()
+    {
+        var scenes = new[]
+        {
+            Scene(MediumShot, new[] { "Lilli" }, new[] { El("Lilli", "vola") }),
+            Scene(null, Array.Empty<string>(), null, "Prato", "Solo evento")
+        };
+
+        var first = SceneDirectionComposer.ComposeAll(Cast, scenes);
+        var second = SceneDirectionComposer.ComposeAll(Cast, scenes);
+
+        Assert.Equal(2, first.Count);
+        Assert.Equal(first, second);
+        Assert.Equal("Solo evento. Prato.", first[1]);
+    }
+
+    // ---- Vocabolario e controlli ----
+
+    [Fact]
+    public void Vocabulary_HasTheAgreedClosedSets()
+    {
+        Assert.Equal(5, SceneDirectionVocabulary.Distances.Count);
+        Assert.Equal(4, SceneDirectionVocabulary.Angles.Count);
+        Assert.Equal(3, SceneDirectionVocabulary.Orientations.Count);
+        Assert.Null(typeof(SceneDirectionVocabulary).GetField("Depths"));
+        Assert.Equal("in primo piano", SceneDirectionVocabulary.Foreground);
+        Assert.Equal("veduta d'insieme", SceneDirectionVocabulary.Overview);
+    }
 
     [Theory]
-    [InlineData("Router", "scatola nera rettangolare", "antenne dorate", "Il Router lampeggia sulla scrivania", "Router (scatola nera rettangolare, antenne dorate) lampeggia")]
-    [InlineData("Aurora", "donna con cappotto verde", "capelli neri corti", "Aurora apre la porta", "Aurora (donna con cappotto verde, capelli neri corti) apre")]
-    [InlineData("Valle", "vallata ampia", "pendii boscosi", "La Valle si vede dall'alto", "Valle (vallata ampia, pendii boscosi) si vede")]
-    public void Compose_WorksForAnyKindOfSubject(string name, string t1, string t2, string composition, string expected)
-    {
-        var text = SceneDirectionComposer.Compose(new[] { Member(name, t1, t2) }, Direction(composition: composition));
+    [InlineData("veduta d’insieme", "veduta d'insieme")] // apostrofo tipografico
+    [InlineData("  PIANO   MEDIO ", "piano medio")]
+    [InlineData("zoom", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void Vocabulary_Match_IsTolerantButClosed(string? value, string? expected)
+        => Assert.Equal(expected, SceneDirectionVocabulary.Match(SceneDirectionVocabulary.Distances, value));
 
-        Assert.Contains(expected, text);
+    [Fact]
+    public void AbsentCastMentions_FindsWholeWordsOfNonPresentMembersInTheGivenTexts()
+    {
+        var found = SceneDirectionChecks.AbsentCastMentions(
+            Cast, new[] { "Lilli" }, new string?[] { "guarda verso pippo", "e verso il Giardino.", null });
+
+        Assert.Equal(new[] { "Pippo", "Giardino" }, found);
+    }
+
+    [Theory]
+    [InlineData("Giardino", "Un Giardino fiorito", "")]       // il nome è già nella narrazione
+    [InlineData("Giardino", "", "giardino")]                    // o nel luogo (confronto senza maiuscole)
+    [InlineData("Giardino", "Lilli vola.", "Giardino. ")]       // o nell'evento/luogo
+    public void AbsentCastMentions_IgnoresANameAlreadyInTheSceneTexts(string name, string sceneText, string location)
+    {
+        var cast = new[] { Lilli, new CastMember(name, new[] { "x" }) };
+
+        var found = SceneDirectionChecks.AbsentCastMentions(
+            cast, new[] { "Lilli" }, new string?[] { "Lilli guarda il giardino" }, new string?[] { sceneText, null, location });
+
+        Assert.Empty(found);
     }
 
     [Fact]
-    public void Compose_WorksWithNonLatinScripts()
+    public void AbsentCastMentions_StillReportsANameThatTheSceneTextsDoNotContain()
     {
-        var cast = new[] { Member("Лиса", "рыжая лиса", "белый хвост") };
+        var found = SceneDirectionChecks.AbsentCastMentions(
+            Cast, new[] { "Lilli" }, new string?[] { "guarda Pippo" }, new string?[] { "Lilli vola nel Giardino", "Evento", "Prato" });
 
-        var text = SceneDirectionComposer.Compose(cast, Direction(composition: "Лиса стоит слева"));
+        Assert.Equal(new[] { "Pippo" }, found);
+    }
 
-        Assert.Equal("Лиса (рыжая лиса, белый хвост) стоит слева.", text);
+    [Fact]
+    public void AbsentCastMentions_SceneTextsUseWholeWordsOnly()
+    {
+        // "Giardinaggio" nella narrazione non è la parola "Giardino": il nome resta segnalato.
+        var found = SceneDirectionChecks.AbsentCastMentions(
+            Cast, new[] { "Lilli" }, new string?[] { "guarda il giardino" }, new string?[] { "Un corso di Giardinaggio" });
+
+        Assert.Equal(new[] { "Giardino" }, found);
+    }
+
+    [Fact]
+    public void AbsentCastMentions_IgnoresPresentMembersPartialWordsAndEmptyInput()
+    {
+        Assert.Empty(SceneDirectionChecks.AbsentCastMentions(Cast, new[] { "Lilli" }, new string?[] { "Lilli saluta" }));
+        Assert.Empty(SceneDirectionChecks.AbsentCastMentions(Cast, new[] { "Lilli" }, new string?[] { "Pippolo e Giardinaggio" }));
+        Assert.Empty(SceneDirectionChecks.AbsentCastMentions(Cast, Array.Empty<string>(), Array.Empty<string?>()));
+        Assert.Empty(SceneDirectionChecks.AbsentCastMentions(null, new[] { "Lilli" }, new string?[] { "Pippo" }));
+    }
+
+    [Fact]
+    public void RepeatsShot_OnlyWithThreeConsecutiveIdenticalCombinations()
+    {
+        Assert.False(SceneDirectionChecks.RepeatsShot(Array.Empty<string?>(), "a|b|c"));
+        Assert.False(SceneDirectionChecks.RepeatsShot(new string?[] { "a|b|c" }, "a|b|c")); // due uguali: nessun problema
+        Assert.True(SceneDirectionChecks.RepeatsShot(new string?[] { "a|b|c", "a|b|c" }, "a|b|c"));
+        Assert.True(SceneDirectionChecks.RepeatsShot(new string?[] { "x|y|z", "a|b|c", "a|b|c" }, "a|b|c"));
+        Assert.False(SceneDirectionChecks.RepeatsShot(new string?[] { "a|b|c", "x|y|z" }, "a|b|c"));
+        Assert.False(SceneDirectionChecks.RepeatsShot(new string?[] { "a|b|c", "a|b|c" }, null)); // incompleta
+        Assert.False(SceneDirectionChecks.RepeatsShot(new string?[] { null, null }, "a|b|c"));
+    }
+
+    [Fact]
+    public void Limits_AreTheAgreedOnes()
+    {
+        Assert.Equal(2, SceneDirectionChecks.MaxCorrectionsPerScript);
+        Assert.Equal(3, SceneDirectionChecks.RepeatedShotLimit);
+        Assert.Equal(1, SceneDirectionChecks.MaxRepeatedShotCorrectionsPerScript);
+    }
+
+    private static int Count(string text, string part)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(part, StringComparison.Ordinal); i >= 0; i = text.IndexOf(part, i + 1, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
     }
 }

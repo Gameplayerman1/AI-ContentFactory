@@ -176,6 +176,19 @@ public class TextGenerationOptionsTests
     }
 
     [Fact]
+    public async Task OtherServices_NeverPassOptionsOnAnyRequest()
+    {
+        var generator = new FakeTextGenerator { Response = "{}" };
+
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            new SceneDescriptionTranslator(generator)
+                .TranslateAsync(new[] { new SceneDescriptionInput(1, "Una scena di prova.") }));
+
+        Assert.NotEmpty(generator.OptionsList);
+        Assert.All(generator.OptionsList, Assert.Null);
+    }
+
+    [Fact]
     public void OnlyScriptGeneration_DefinesGenerationOptions()
     {
         var holders = typeof(ScriptGenerationService).Assembly.GetTypes()

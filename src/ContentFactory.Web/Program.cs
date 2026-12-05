@@ -59,6 +59,12 @@ builder.Services.AddHttpClient<OllamaTextGenerator>(client =>
 builder.Services.AddTransient<ITextGenerator>(sp => sp.GetRequiredService<OllamaTextGenerator>());
 builder.Services.AddTransient<IModelUnloader>(sp => sp.GetRequiredService<OllamaTextGenerator>());
 
+// Diagnostica temporanea della generazione degli script: risposte originali del modello su file locali
+// (data/diagnostics/script-generation). Per disattivarla basta togliere questa riga.
+builder.Services.AddSingleton<IScriptGenerationDiagnostics>(_ =>
+    new ContentFactory.Infrastructure.Diagnostics.FileScriptGenerationDiagnostics(
+        Path.Combine(dataDirectory, "diagnostics", "script-generation")));
+
 builder.Services.AddScoped<ScriptGenerationService>();
 builder.Services.AddScoped<IdeaGenerationService>();
 

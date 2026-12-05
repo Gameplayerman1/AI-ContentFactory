@@ -7,6 +7,8 @@ public sealed class FakeTextGenerator : ITextGenerator
     private readonly Queue<(string? Response, Exception? Failure)> _queue = new();
     private readonly List<string> _userPrompts = new();
     private readonly List<string> _systemPrompts = new();
+    private readonly List<string> _schemas = new();
+    private readonly List<TextGenerationOptions?> _optionsList = new();
 
     /// <summary>Risposta usata quando la coda di risposte è vuota.</summary>
     public string Response { get; set; } = "{}";
@@ -31,6 +33,12 @@ public sealed class FakeTextGenerator : ITextGenerator
 
     /// <summary>Opzioni dell'ultima richiesta (nulle se la chiamata non ne ha passate).</summary>
     public TextGenerationOptions? LastOptions { get; private set; }
+
+    /// <summary>Schemi di tutte le chiamate, in ordine.</summary>
+    public IReadOnlyList<string> Schemas => _schemas;
+
+    /// <summary>Opzioni di tutte le chiamate, in ordine.</summary>
+    public IReadOnlyList<TextGenerationOptions?> OptionsList => _optionsList;
 
     /// <summary>Prompt utente di tutte le chiamate, in ordine.</summary>
     public IReadOnlyList<string> UserPrompts => _userPrompts;
@@ -58,6 +66,8 @@ public sealed class FakeTextGenerator : ITextGenerator
     {
         Calls++;
         LastOptions = options;
+        _schemas.Add(jsonSchema);
+        _optionsList.Add(options);
         LastSystemPrompt = systemPrompt;
         LastUserPrompt = userPrompt;
         LastSchema = jsonSchema;
